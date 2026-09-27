@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="sheetGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#f1f5f9" />
+    </linearGradient>
+    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="125%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#0f172a" flood-opacity="0.35" />
+    </filter>
+  </defs>
+
+  <!-- Background Base with subtle border -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+
+  <!-- Sheet Card -->
+  <g filter="url(#dropShadow)">
+    <rect x="96" y="80" width="320" height="352" rx="28" fill="url(#sheetGrad)" />
+  </g>
+
+  <!-- Spreadsheet Grid & Document Elements -->
+  <!-- Top header row (Emerald accent) -->
+  <rect x="124" y="112" width="264" height="48" rx="10" fill="#10B981" />
+  <rect x="144" y="128" width="60" height="16" rx="4" fill="#ffffff" opacity="0.95" />
+  <rect x="220" y="128" width="70" height="16" rx="4" fill="#ffffff" opacity="0.8" />
+  <rect x="306" y="128" width="62" height="16" rx="4" fill="#ffffff" opacity="0.8" />
+
+  <!-- Grid Rows -->
+  <!-- Row 1 -->
+  <rect x="124" y="176" width="264" height="40" rx="8" fill="#F8FAFC" />
+  <rect x="144" y="188" width="50" height="14" rx="4" fill="#64748B" />
+  <rect x="210" y="188" width="70" height="14" rx="4" fill="#0EA5E9" />
+  <rect x="300" y="188" width="68" height="14" rx="4" fill="#10B981" />
+
+  <!-- Row 2 -->
+  <rect x="124" y="228" width="264" height="40" rx="8" fill="#FFFFFF" />
+  <rect x="144" y="240" width="56" height="14" rx="4" fill="#94A3B8" />
+  <rect x="220" y="240" width="60" height="14" rx="4" fill="#3B82F6" />
+  <rect x="304" y="240" width="64" height="14" rx="4" fill="#059669" />
+
+  <!-- Row 3 -->
+  <rect x="124" y="280" width="264" height="40" rx="8" fill="#F8FAFC" />
+  <rect x="144" y="292" width="45" height="14" rx="4" fill="#64748B" />
+  <rect x="210" y="292" width="65" height="14" rx="4" fill="#6366F1" />
+  <rect x="296" y="292" width="72" height="14" rx="4" fill="#10B981" />
+
+  <!-- Row 4 -->
+  <rect x="124" y="332" width="264" height="40" rx="8" fill="#FFFFFF" />
+  <rect x="144" y="344" width="52" height="14" rx="4" fill="#94A3B8" />
+  <rect x="216" y="344" width="64" height="14" rx="4" fill="#0EA5E9" />
+  <rect x="300" y="344" width="68" height="14" rx="4" fill="#059669" />
+
+  <!-- Floating Scan / OCR Badge in bottom right -->
+  <g filter="url(#dropShadow)">
+    <circle cx="368" cy="368" r="54" fill="#4F46E5" stroke="#FFFFFF" stroke-width="6" />
+    <!-- OCR Sparkle / Camera Lens Icon inside -->
+    <path d="M352 352 L368 336 L384 352 L368 368 Z" fill="#FBBF24" />
+    <path d="M368 368 L380 380 L368 392 L356 380 Z" fill="#FBBF24" opacity="0.8" />
+    <circle cx="368" cy="368" r="6" fill="#FFFFFF" />
+    <path d="M344 360 C344 346.7 354.7 336 368 336" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.7"/>
+    <path d="M392 376 C392 389.3 381.3 400 368 400" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.7"/>
+  </g>
+</svg>
