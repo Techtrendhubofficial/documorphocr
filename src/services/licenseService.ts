@@ -1,12 +1,18 @@
 /**
  * License and Card-Key Activation Service for DocuMorph OCR
  * Manages device IDs, card key generation, validation, and redemption.
+ * Supporting:
+ * - Free Tier (5 free scans)
+ * - Starter Plan (RM 49 - 100 receipts / 30 days)
+ * - Pro Plan (RM 199 - Unlimited / 30 days - Most Popular)
+ * - Enterprise Plan (RM 599 - Unlimited / 30 days + AutoCount/SQL/Xero Export & VIP Support)
  */
 
 const DEVICE_ID_KEY = "documorph_device_id";
 const REDEEMED_KEYS_STORAGE = "documorph_redeemed_keys";
 const EXTRA_PAID_USES_KEY = "documorph_extra_paid_uses";
 const VIP_EXPIRE_AT_KEY = "documorph_vip_expire_at";
+const IS_ENTERPRISE_KEY = "documorph_is_enterprise";
 
 export const OWNER_WHATSAPP_NUMBER = "60166787883";
 export const OWNER_WHATSAPP_DISPLAY = "016-678 7883";
@@ -19,6 +25,7 @@ export const COMPANY_DETAILS = {
   duitNowId: "202603191407",
   ssmRegistration: "202603191407 (JR0193489-X)",
   supportWhatsApp: "016-678 7883",
+  officialDomain: "https://documorphocr.pavilionventure.com",
 };
 
 // Simple deterministic salt for generating verifiable offline codes
@@ -28,6 +35,9 @@ const SALT = "DM_OCR_2026_MY";
  * Returns a persistent unique device ID for this browser (e.g. DEV-7B92)
  */
 export function getDeviceId(): string {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") {
+    return "DEV-DEMO";
+  }
   let id = localStorage.getItem(DEVICE_ID_KEY);
   if (!id) {
     const randomHex = Math.floor(1000 + Math.random() * 9000).toString(16).toUpperCase();
@@ -50,27 +60,44 @@ function calculateChecksum(payload: string): string {
   return hex.substring(hex.length - 4);
 }
 
+export type PlanKeyType = "STARTER_100" | "PRO_UNLIMITED" | "ENTERPRISE_TEAM" | "50_USES" | "VIP_MONTH";
+
 /**
  * Generates an authentic activation card-key for admin distribution
- * Types:
- * - '50_USES': Gives 50 extra uses (VIP50-XXXX-YYYY)
- * - 'VIP_MONTH': Gives 30 days unlimited access (VIPMO-XXXX-YYYY)
  */
-export function generateCardKey(type: "50_USES" | "VIP_MONTH"): { code: string; label: string } {
-  const prefix = type === "50_USES" ? "VIP50" : "VIPMO";
+export function generateCardKey(type: PlanKeyType): { code: string; label: string; plan: string } {
+  let prefix = "STR49";
+  let label = "入门版 (Starter Plan) - 100张收据 (RM 49)";
+  let plan = "starter";
+
+  if (type === "PRO_UNLIMITED" || type === "VIP_MONTH") {
+    prefix = "PRO19";
+    label = "🔥 专业版 (Pro Plan) - 30天无限量 (RM 199)";
+    plan = "pro";
+  } else if (type === "ENTERPRISE_TEAM") {
+    prefix = "ENT59";
+    label = "🚀 企业版 (Enterprise Plan) - 团队无限+会计对接 (RM 599)";
+    plan = "enterprise";
+  } else if (type === "50_USES") {
+    prefix = "STR49";
+    label = "入门版 (Starter Plan) - 100张收据 (RM 49)";
+    plan = "starter";
+  }
+
   const randomChars = Math.random().toString(36).substring(2, 6).toUpperCase();
   const checksum = calculateChecksum(`${prefix}-${randomChars}-${SALT}`);
   const code = `${prefix}-${randomChars}-${checksum}`;
-  const label = type === "50_USES" ? "50 次充值包 (RM 9.90)" : "包月无限 VIP (RM 29/月)";
-  return { code, label };
+
+  return { code, label, plan };
 }
 
 export interface RedeemResult {
   success: boolean;
   message: string;
-  type?: "50_USES" | "VIP_MONTH" | "ADMIN_PERMANENT";
+  type?: "STARTER_100" | "PRO_UNLIMITED" | "ENTERPRISE_TEAM" | "50_USES" | "VIP_MONTH" | "ADMIN_PERMANENT";
   addedUses?: number;
   vipDays?: number;
+  isEnterprise?: boolean;
 }
 
 /**
@@ -78,17 +105,18 @@ export interface RedeemResult {
  */
 export function redeemCardKey(inputKey: string): RedeemResult {
   const clean = inputKey.trim().toUpperCase();
-
   if (!clean) {
     return { success: false, message: "请输入激活码" };
   }
 
   // Master key override
   if (clean === "888888") {
+    setEnterpriseActive(true);
+    addVipDays(365);
     return {
       success: true,
       type: "ADMIN_PERMANENT",
-      message: "🎉 创始人永久管理特权已激活！",
+      message: "🎉 创始人永久管理与企业旗舰特权已全开！",
     };
   }
 
@@ -100,12 +128,12 @@ export function redeemCardKey(inputKey: string): RedeemResult {
 
   const parts = clean.split("-");
   if (parts.length !== 3) {
-    return { success: false, message: "激活码格式不正确，标准格式如：VIP50-XXXX-XXXX" };
+    return { success: false, message: "激活码格式不正确，标准格式如：PRO19-XXXX-XXXX" };
   }
 
   const [prefix, randomPart, checksum] = parts;
-
-  if (prefix !== "VIP50" && prefix !== "VIPMO") {
+  const validPrefixes = ["STR49", "PRO19", "ENT59", "VIP50", "VIPMO"];
+  if (!validPrefixes.includes(prefix)) {
     return { success: false, message: "无效的激活码前缀，请核对后重试。" };
   }
 
@@ -118,28 +146,42 @@ export function redeemCardKey(inputKey: string): RedeemResult {
   // Valid! Save to redeemed list
   markKeyAsRedeemed(clean);
 
-  if (prefix === "VIP50") {
-    addExtraPaidUses(50);
-    return {
-      success: true,
-      type: "50_USES",
-      addedUses: 50,
-      message: "🎉 兑换成功！已为您成功增加 50 次使用额度！",
-    };
-  } else {
-    // 30 Days VIP
+  if (prefix === "STR49" || prefix === "VIP50") {
+    const uses = prefix === "STR49" ? 100 : 50;
+    addExtraPaidUses(uses);
     addVipDays(30);
     return {
       success: true,
-      type: "VIP_MONTH",
+      type: "STARTER_100",
+      addedUses: uses,
       vipDays: 30,
-      message: "👑 恭喜！包月 VIP 特权已激活，未来 30 天内无限次使用！",
+      message: `🎉 兑换成功！已为您开通【入门版】（+${uses}次额度，30天有效，无自动扣款）！`,
+    };
+  } else if (prefix === "ENT59") {
+    setEnterpriseActive(true);
+    addVipDays(30);
+    return {
+      success: true,
+      type: "ENTERPRISE_TEAM",
+      vipDays: 30,
+      isEnterprise: true,
+      message: "🚀 恭喜！【DocuMorph 企业旗舰版】特权已全面激活！享受无限收据处理与会计软件对接！",
+    };
+  } else {
+    // Pro 30 Days VIP
+    addVipDays(30);
+    return {
+      success: true,
+      type: "PRO_UNLIMITED",
+      vipDays: 30,
+      message: "👑 恭喜！【专业版 Pro Plan】特权已激活，未来 30 天内无限张收据快速识别！",
     };
   }
 }
 
 export function getRedeemedKeys(): string[] {
   try {
+    if (typeof localStorage === "undefined") return [];
     const raw = localStorage.getItem(REDEEMED_KEYS_STORAGE);
     return raw ? JSON.parse(raw) : [];
   } catch {
@@ -155,6 +197,7 @@ function markKeyAsRedeemed(key: string) {
 
 export function getExtraPaidUses(): number {
   try {
+    if (typeof localStorage === "undefined") return 0;
     const val = localStorage.getItem(EXTRA_PAID_USES_KEY);
     return val ? parseInt(val, 10) : 0;
   } catch {
@@ -179,6 +222,7 @@ export function consumeOneExtraPaidUse(): boolean {
 
 export function getVipExpireAt(): number | null {
   try {
+    if (typeof localStorage === "undefined") return null;
     const val = localStorage.getItem(VIP_EXPIRE_AT_KEY);
     return val ? parseInt(val, 10) : null;
   } catch {
@@ -187,6 +231,11 @@ export function getVipExpireAt(): number | null {
 }
 
 export function isVipActive(): boolean {
+  if (typeof localStorage !== "undefined") {
+    if (localStorage.getItem("isPremium") === "true") {
+      return true;
+    }
+  }
   const expire = getVipExpireAt();
   if (!expire) return false;
   return Date.now() < expire;
@@ -200,16 +249,58 @@ export function addVipDays(days: number) {
   localStorage.setItem(VIP_EXPIRE_AT_KEY, newExpire.toString());
 }
 
+export function isEnterpriseActive(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(IS_ENTERPRISE_KEY) === "true" || isVipActive();
+}
+
+export function setEnterpriseActive(active: boolean) {
+  localStorage.setItem(IS_ENTERPRISE_KEY, active ? "true" : "false");
+}
+
 /**
  * Builds direct WhatsApp URL with pre-filled automated message
+ * Supports 中文 (zh), Bahasa Melayu (ms), and English (en)
  */
-export function buildWhatsAppOrderUrl(planName: string, price: string): string {
+export function buildWhatsAppOrderUrl(
+  planName: string,
+  price: string,
+  lang: "zh" | "ms" | "en" = "zh"
+): string {
   const devId = getDeviceId();
-  const text = `你好老板！我想购买 DocuMorph OCR 转换器：
+
+  let text = "";
+  if (lang === "ms") {
+    text = `Halo Bos! Saya berminat nak langgan DocuMorph OCR:
+📦 Pakej Pilihan: ${planName} (${price})
+✅ 100% Tiada Yuran Bulanan / Sekali Bayar Sahaja!
+📱 ID Peranti Saya: ${devId}
+🏢 Pembayaran Kepada: ${COMPANY_DETAILS.companyName}
+🏦 OCBC Bank: ${COMPANY_DETAILS.accountNumber}
+🆔 DuitNow ID: ${COMPANY_DETAILS.duitNowId}
+
+Sila sahkan pembayaran dan berikan Kod Pengaktifan (Activation Key) saya ya. Terima kasih!`;
+  } else if (lang === "en") {
+    text = `Hello! I would like to subscribe to DocuMorph OCR:
+📦 Selected Plan: ${planName} (${price})
+✅ One-time payment only / No auto-deduction
+📱 My Device ID: ${devId}
+🏢 Payable To: ${COMPANY_DETAILS.companyName}
+🏦 OCBC Bank: ${COMPANY_DETAILS.accountNumber}
+🆔 DuitNow ID: ${COMPANY_DETAILS.duitNowId}
+
+Please verify payment and issue my Activation Card Key, thank you!`;
+  } else {
+    text = `你好老板！我想订购 DocuMorph OCR 智能识别器：
 📦 订购方案：${planName} (${price})
+✅ 一次性付款 · 绝无自动续费扣款陷阱
 📱 我的设备专属编号：${devId}
-🏢 收款公司：PAVILION VENTURE ENTERPRISE
-请发给我 OCBC / DuitNow 付款确认和激活码，谢谢！`;
+🏢 收款公司：${COMPANY_DETAILS.companyName}
+🏦 OCBC 银行：${COMPANY_DETAILS.accountNumber}
+🆔 DuitNow ID：${COMPANY_DETAILS.duitNowId}
+
+我准备好付款了，请发给我确认并发送专属激活码，谢谢！`;
+  }
 
   return `https://wa.me/${OWNER_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
 }
@@ -218,11 +309,15 @@ export function buildWhatsAppOrderUrl(planName: string, price: string): string {
  * Builds ready-to-copy response template for WhatsApp
  */
 export function buildAdminWhatsAppReplyTemplate(cardKey: string, planName: string): string {
-  return `老板您好！您的款项已收到（PAVILION VENTURE ENTERPRISE），已为您开通：
+  return `老板您好！您的款项已收到（PAVILION VENTURE ENTERPRISE），感谢您的信任！
+已为您成功开通：
 📦 订购方案：${planName}
 🎟️ 专属激活码：${cardKey}
-
 👉 激活方法：
-打开 DocuMorph OCR 转换器，点击弹出窗口下方的【🎟️ 输入激活码】，粘贴进去点【立即激活】即可立刻到账使用！
-官方支持 WhatsApp: ${OWNER_WHATSAPP_DISPLAY}，感谢您的支持！`;
+1. 打开 DocuMorph OCR 转换器网页；
+2. 点击右上角或升级窗口中的【输入激活码】；
+3. 粘贴上述卡密并点击【立即激活】，即可立刻使用！
+
+⚠️ 提示：本方案付一次用一个月，绝不绑定信用卡，绝无自动扣款，放心使用！
+官方支持 WhatsApp: ${OWNER_WHATSAPP_DISPLAY}，祝您生意兴隆！`;
 }

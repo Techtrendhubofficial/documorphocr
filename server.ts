@@ -1,15 +1,31 @@
 import express from "express";
 import path from "path";
+import fs from "fs";
 import compression from "compression";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import Stripe from "stripe";
+import {
+  getWhatsAppConfig,
+  updateWhatsAppConfig,
+  getWhatsAppLogs,
+  getWhatsAppStats,
+  getGeneratedFile,
+  sendWhatsAppMessage,
+  sendWhatsAppDocument,
+  generateReceiptExcel,
+  generateAiSalesReply,
+  processWhatsAppReceiptImage,
+  deliverWhatsAppLicenseOnPayment,
+  handleWhatsAppWebhookEvent,
+  formatPhoneNumber,
+} from "./whatsappEngine.ts";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 // Enable gzip compression for lightning-fast asset downloads
 app.use(compression());
@@ -17,7 +33,7 @@ app.use(compression());
 // Initialize Stripe with Live Secret Key
 const STRIPE_SECRET_KEY =
   process.env.STRIPE_SECRET_KEY ||
-  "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";
+  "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";
 
 const STRIPE_PUBLISHABLE_KEY =
   process.env.VITE_STRIPE_PUBLISHABLE_KEY ||
@@ -493,20 +509,33 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
       return res.status(400).json({ error: "Missing planId" });
     }
 
-    let unitAmount = 990; // MYR 9.90 (in sen)
-    let productName = "DocuMorph OCR - 50 次按次充值包 (永久有效)";
+    let unitAmount = 4900; // Default: RM 49.00 (in sen)
+    let productName = "DocuMorph OCR - 入门版 Starter Plan (100张收据 一次性付款)";
     let productDesc =
-      "50 次高精 AI 图像识别转 Excel / Word 额度 · 永久有效 · PAVILION VENTURE ENTERPRISE";
+      "适合Freelancer & 小型SME · 100张收据/月 · 一次性付款无自动扣费 · PAVILION VENTURE ENTERPRISE";
 
-    if (planId === "vip_monthly") {
-      unitAmount = 2900; // MYR 29.00 (in sen)
-      productName = "DocuMorph OCR - 包月 VIP 会员 (30天无限次)";
+    if (planId === "pro" || planId === "vip_monthly") {
+      unitAmount = 19900; // RM 199.00 (in sen)
+      productName = "DocuMorph OCR - 专业版 Pro Plan (30天无限量 最热门)";
       productDesc =
-        "30 天无限次智能 OCR 提取与云端自动归类特权 · PAVILION VENTURE ENTERPRISE";
+        "适合收据多的SME & 会计师 · 30天无限张收据 · 99%准确率 · 兼容AutoCount/SQL · PAVILION VENTURE ENTERPRISE";
+    } else if (planId === "enterprise") {
+      unitAmount = 59900; // RM 599.00 (in sen)
+      productName = "DocuMorph OCR - 企业版 Enterprise Plan (团队旗舰定制)";
+      productDesc =
+        "适合大公司团队与会计所 · 5000+张收据 · API对接+会计软件格式深度定制+24h VIP客服 · PAVILION VENTURE ENTERPRISE";
+    } else if (planId === "starter" || planId === "pack_50") {
+      unitAmount = 4900; // RM 49.00 (in sen)
+      productName = "DocuMorph OCR - 入门版 Starter Plan (100张收据 一次性付款)";
+      productDesc =
+        "适合Freelancer & 小型SME · 100张收据/月 · 绝无自动续费扣款 · PAVILION VENTURE ENTERPRISE";
     }
 
     const session = await stripe.checkout.sessions.create({
-      payment_method_types: ["card", "fpx"],
+      payment_method_types: ["card", "fpx", "grabpay"],
+      phone_number_collection: {
+        enabled: true,
+      },
       line_items: [
         {
           price_data: {
@@ -542,14 +571,36 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
 
 app.get("/api/stripe/verify-session", async (req, res) => {
   try {
-    const { session_id } = req.query;
-    if (!session_id || typeof session_id !== "string") {
+    const sessionId = (req.query.session_id || req.query.sessionId) as string;
+    if (!sessionId || typeof sessionId !== "string") {
       return res.status(400).json({ error: "Missing session_id" });
     }
+    const session_id = sessionId;
 
     const session = await stripe.checkout.sessions.retrieve(session_id);
 
     if (session.payment_status === "paid") {
+      const customerPhone = session.customer_details?.phone || session.metadata?.customerPhone;
+      const customerName = session.customer_details?.name || session.metadata?.customerName || "贵宾客户";
+      let licenseCode = "";
+      let whatsAppDelivered = false;
+
+      if (customerPhone) {
+        const prefix = session.metadata?.planId === "enterprise" ? "DOCU-ENT" : "DOCU-PRO";
+        licenseCode = `${prefix}-${Math.random().toString(36).substring(2, 6).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        try {
+          await deliverWhatsAppLicenseOnPayment(
+            customerPhone,
+            customerName,
+            session.metadata?.planId || "pro",
+            licenseCode
+          );
+          whatsAppDelivered = true;
+        } catch (waErr) {
+          console.error("Auto WhatsApp delivery error:", waErr);
+        }
+      }
+
       return res.json({
         success: true,
         paid: true,
@@ -558,6 +609,10 @@ app.get("/api/stripe/verify-session", async (req, res) => {
         amountTotal: session.amount_total,
         currency: session.currency,
         customerEmail: session.customer_details?.email,
+        customerPhone,
+        customerName,
+        licenseCode: licenseCode || undefined,
+        whatsAppDelivered,
       });
     } else {
       return res.json({
@@ -654,6 +709,59 @@ Respond with valid JSON:
   } catch (err: any) {
     console.error("Auto-Sort Error:", err);
     return res.status(500).json({ error: extractCleanErrorMessage(err) });
+  }
+});
+
+// 24/7 AI Customer Support Assistant endpoint
+app.post("/api/support/chat", async (req, res) => {
+  try {
+    const { messages } = req.body;
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: "Messages array is required." });
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.json({
+        reply: "您好！我是 DocuMorph OCR 24小时智能客服助手。欢迎咨询任何关于收据识别、AutoCount/SQL做账导出或套餐问题！",
+      });
+    }
+
+    const systemPrompt = `You are the official 24/7 dedicated AI Customer Service Specialist for DocuMorph OCR (PAVILION VENTURE ENTERPRISE).
+Your role: Provide instant, highly professional, polite, and practical help to users.
+Knowledge Base:
+1. DocuMorph OCR Features:
+   - High-precision OCR receipt/invoice recognition into Excel (.xlsx), CSV, Word (.docx), and visual formats.
+   - Batch uploading (drag & drop multi-file upload), auto-sorting by vendor/date/category.
+2. Malaysian Accounting Software Integration (AutoCount & SQL Accounting):
+   - AutoCount: On the Worksheet view, click "AutoCount 格式" to download an official standard CSV. In AutoCount Accounting, go to Tools > Import > Import Purchase / Cash Book.
+   - SQL Accounting: Click "SQL Acc 格式" to download the CSV. In SQL Accounting, choose File > Import > Purchase Invoice.
+   - Malaysia LHDN E-Invoice: Click "LHDN 电子发票表" to download an Excel sheet with SST (6%/8%), Subtotal, Supplier TIN/BRN, and grand totals ready for tax audit filing.
+3. Pricing & Activation:
+   - Free Trial: 5 free scans.
+   - Starter Plan (入门版): RM 49 (100 receipts/month, one-time payment, no recurring auto-debit).
+   - Pro Plan (专业版): RM 199 (30 days unlimited, 99% accuracy, most popular).
+   - Enterprise Plan (企业版): RM 599 (Unlimited receipts & team, API access, accounting software auto integration, custom templates, 24/7 VIP AI support).
+   - Payment: Instant Stripe checkout with FPX Malaysian Online Banking & Credit Cards.
+   - Card Key Activation: If the user received an activation key, they can enter it in the upgrade window and click "立即激活代码".
+4. Language & Tone:
+   - Always reply in the same language the user asks in (Chinese, Malay, or English).
+   - Be concise, friendly, and structured. Keep responses clean and helpful.`;
+
+    const contentsPayload = messages.map((m) => ({
+      role: m.role === "user" ? "user" : "model",
+      parts: [{ text: m.content || "" }],
+    }));
+
+    const response = await callGeminiWithFallback(ai, contentsPayload, systemPrompt, false);
+    const replyText = response.text || "您好！请问有什么我可以协助您的吗？";
+    return res.json({ success: true, reply: replyText });
+  } catch (err) {
+    console.error("AI Support Chat Error:", err);
+    return res.json({
+      success: true,
+      reply: "您好！我是 DocuMorph 24小时智能客服。请问有什么关于收据识别、Excel 导出或 AutoCount / SQL Accounting 会计对接的问题我可以为您解答吗？",
+    });
   }
 });
 
@@ -768,14 +876,198 @@ app.delete("/api/cloud-files/:id", (req, res) => {
   res.json({ success: existed });
 });
 
-// Vite middleware setup
+
+// ==================== WHATSAPP AUTOMATION ENGINE ROUTES ====================
+
+// 1. Meta Webhook Verification (GET /api/webhook/whatsapp)
+app.get("/api/webhook/whatsapp", (req, res) => {
+  const mode = req.query["hub.mode"];
+  const token = req.query["hub.verify_token"];
+  const challenge = req.query["hub.challenge"];
+  const config = getWhatsAppConfig();
+
+  if (mode === "subscribe" && token === config.verifyToken) {
+    console.log("Meta WhatsApp webhook challenge verified successfully!");
+    res.status(200).send(challenge);
+  } else {
+    console.warn("Meta WhatsApp webhook verification failed. Token mismatch.");
+    res.status(403).send("Forbidden");
+  }
+});
+
+// 2. Meta Webhook Inbound Event Receiver (POST /api/webhook/whatsapp)
+app.post("/api/webhook/whatsapp", async (req, res) => {
+  // Always return 200 OK fast to Meta Graph API
+  res.status(200).send("EVENT_RECEIVED");
+
+  try {
+    const baseUrl = getBaseUrl(req);
+    const aiClient = getGeminiClient();
+    await handleWhatsAppWebhookEvent(req.body, baseUrl, aiClient);
+  } catch (err: any) {
+    console.error("Error processing WhatsApp webhook event:", err);
+  }
+});
+
+// 3. Status, Statistics & Activity Logs (GET /api/whatsapp/status)
+app.get("/api/whatsapp/status", (req, res) => {
+  const config = getWhatsAppConfig();
+  const stats = getWhatsAppStats();
+  const logs = getWhatsAppLogs();
+  const baseUrl = getBaseUrl(req);
+  res.json({
+    success: true,
+    config: {
+      ...config,
+      accessTokenMasked: config.accessToken ? config.accessToken.slice(0, 10) + "..." + config.accessToken.slice(-6) : "",
+    },
+    webhookUrl: `${baseUrl}/api/webhook/whatsapp`,
+    stats,
+    logs,
+  });
+});
+
+// 4. Update WhatsApp Configuration (POST /api/whatsapp/config)
+app.post("/api/whatsapp/config", (req, res) => {
+  try {
+    const updated = updateWhatsAppConfig(req.body);
+    res.json({ success: true, config: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. Send Real WhatsApp Test Message (POST /api/whatsapp/test-message)
+app.post("/api/whatsapp/test-message", async (req, res) => {
+  const { phone, message } = req.body;
+  if (!phone) {
+    return res.status(400).json({ error: "Missing phone number" });
+  }
+  const text = message || "🤖 您好！这是来自 DocuMorph OCR（PAVILION VENTURE ENTERPRISE）的 WhatsApp 官方自动化测试消息。连接状态：100% 正常！";
+  const result = await sendWhatsAppMessage(phone, text);
+  res.json(result);
+});
+
+// 6. Interactive Simulator: 3 Core Workflows (POST /api/whatsapp/simulate-event)
+app.post("/api/whatsapp/simulate-event", async (req, res) => {
+  const { eventType, phone, customerName, planId, question, receiptVendor } = req.body;
+  const targetPhone = phone || "60166787883";
+  const baseUrl = getBaseUrl(req);
+  const aiClient = getGeminiClient();
+
+  // Workflow 1: 有人付款 → 自动 WhatsApp 发货
+  if (eventType === "simulate_payment") {
+    const prefix = planId === "enterprise" ? "DOCU-ENT" : "DOCU-PRO";
+    const fakeKey = `${prefix}-${Math.random().toString(36).substring(2, 6).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    const result = await deliverWhatsAppLicenseOnPayment(
+      targetPhone,
+      customerName || "Jason Ang (贵宾客户)",
+      planId || "pro",
+      fakeKey
+    );
+    return res.json({ success: true, eventType, result, licenseKey: fakeKey });
+  }
+
+  // Workflow 2: 有人丢收据来 → 自动识别回 Excel
+  if (eventType === "simulate_receipt") {
+    const fakeBuffer = Buffer.from("sample receipt binary image");
+    const { parsedData, fileId, filename } = await processWhatsAppReceiptImage(
+      fakeBuffer,
+      "image/jpeg",
+      "receipt.jpg",
+      aiClient
+    );
+    if (receiptVendor) {
+      parsedData.vendorName = receiptVendor;
+    }
+    const downloadUrl = `${baseUrl}/api/whatsapp/download/${fileId}`;
+    const replySummary = `🧾 【DocuMorph 单据识别完成！】
+━━━━━━━━━━━━━━━━━━━━
+🏢 供应商: ${parsedData.vendorName}
+📅 日期: ${parsedData.date}
+🔢 单据号: ${parsedData.invoiceNo}
+💰 总金额: RM ${Number(parsedData.totalAmount || 0).toFixed(2)} (含税: RM ${Number(parsedData.taxAmount || 0).toFixed(2)})
+📊 建议会计科目: ${parsedData.autoCountAccountCode}
+━━━━━━━━━━━━━━━━━━━━
+📁 已为您自动生成符合马来西亚 AutoCount & SQL Accounting 标准凭证工作表！
+
+📥 Excel 下载链接:
+${downloadUrl}
+
+💡 提示：在 AutoCount / SQL Accounting 中选择【Import Transactions】即可秒级完成录账！`;
+
+    await sendWhatsAppMessage(targetPhone, replySummary);
+    await sendWhatsAppDocument(targetPhone, downloadUrl, filename, `DocuMorph - ${parsedData.vendorName} 会计凭证表`);
+
+    return res.json({
+      success: true,
+      eventType,
+      parsedData,
+      downloadUrl,
+      filename,
+      replySummary,
+    });
+  }
+
+  // Workflow 3: 有人问问题 → AI 自动回 + 促成成交
+  if (eventType === "simulate_question") {
+    const q = question || "请问你们支持 AutoCount 和 SQL Accounting 导入吗？识别准确率如何？怎么买？";
+    const reply = await generateAiSalesReply(q, customerName || "老板", aiClient);
+    await sendWhatsAppMessage(targetPhone, reply);
+    return res.json({ success: true, eventType, question: q, reply });
+  }
+
+  return res.status(400).json({ error: "Unknown eventType" });
+});
+
+// 7. Download Generated Excel (GET /api/whatsapp/download/:fileId)
+app.get("/api/whatsapp/download/:fileId", (req, res) => {
+  const { fileId } = req.params;
+  const file = getGeneratedFile(fileId);
+  if (!file) {
+    return res.status(404).send("文件不存在或已过期，请重新发起识别。");
+  }
+  res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(file.filename)}"`);
+  res.setHeader("Content-Type", file.mimeType);
+  res.send(file.data);
+});
+
+// 8. Stripe Payment Success Page (GET /success & /success.html)
+app.get(["/success", "/success.html"], (_req, res) => {
+  const successFilePath = fs.existsSync(path.resolve(process.cwd(), "dist/success.html"))
+    ? path.resolve(process.cwd(), "dist/success.html")
+    : (fs.existsSync(path.resolve(process.cwd(), "public/success.html"))
+        ? path.resolve(process.cwd(), "public/success.html")
+        : path.resolve(process.cwd(), "success.html"));
+  res.sendFile(successFilePath);
+});
+
+// Vite middleware and SPA static server setup
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
+  const isProduction =
+    process.env.NODE_ENV === "production" ||
+    (fs.existsSync(path.join(process.cwd(), "dist/index.html")) && process.env.NODE_ENV !== "development");
+
+  if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
+    app.use("*", async (req, res, next) => {
+      if (req.originalUrl.startsWith("/api")) {
+        return next();
+      }
+      try {
+        const url = req.originalUrl;
+        let template = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ "Content-Type": "text/html" }).end(template);
+      } catch (e) {
+        vite.ssrFixStacktrace(e as Error);
+        next(e);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));

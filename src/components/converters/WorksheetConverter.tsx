@@ -17,7 +17,15 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { WorksheetData, ConvertedDocument } from "../../types";
-import { exportToXLSX, exportToCSV, copyTableAsTsv } from "../../utils/xlsxExport";
+import {
+  exportToXLSX,
+  exportToCSV,
+  copyTableAsTsv,
+  exportToAutoCountCSV,
+  exportToSQLAccountingCSV,
+  exportToEInvoiceAuditExcel,
+} from "../../utils/xlsxExport";
+import { exportWorksheetToPdf } from "../../utils/pdfExport";
 
 interface WorksheetConverterProps {
   document: ConvertedDocument;
@@ -172,23 +180,58 @@ export const WorksheetConverter: React.FC<WorksheetConverterProps> = ({
 
         {/* Export Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+                    <button
+            onClick={() => exportWorksheetToPdf(worksheet, `${doc.name.replace(/\s+/g, "_")}_Report.pdf`)}
+            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+            title="一键生成并导出格式化 PDF 打印对账单"
+          >
+            <Download className="w-4 h-4" />
+            <span>📄 导出 PDF 报表</span>
+          </button>
+
           <button
             onClick={() => exportToXLSX(worksheet, `${doc.name.replace(/\s+/g, "_")}.xlsx`)}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
             title="下载微软 Excel (.xlsx) 表格到电脑或手机打开"
           >
             <Download className="w-4 h-4" />
-            <span>📥 下载 Excel 表格 (.xlsx)</span>
+            <span>📥 下载 Excel (.xlsx)</span>
           </button>
 
           <button
             onClick={() => exportToCSV(worksheet, `${doc.name.replace(/\s+/g, "_")}.csv`)}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center space-x-1.5 transition-all"
+            className="px-3 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center space-x-1.5 transition-all"
             title="下载 CSV 通用表格格式"
           >
             <Download className="w-4 h-4" />
-            <span>📥 下载 CSV 表格</span>
+            <span>📥 下载 CSV</span>
           </button>
+
+          {/* Quick Accounting Direct Integrations for Pro & Enterprise */}
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-indigo-50/80 border border-indigo-200">
+            <span className="text-[10px] font-bold text-indigo-700 px-1.5 hidden sm:inline">做账软件对接:</span>
+            <button
+              onClick={() => exportToAutoCountCSV(worksheet, `AutoCount_${doc.name.replace(/\s+/g, "_")}.csv`)}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 text-[11px] font-bold shadow-2xs border border-indigo-200 flex items-center gap-1"
+              title="一键导出 AutoCount Accounting 标准导入 CSV 格式"
+            >
+              <span>AutoCount 格式</span>
+            </button>
+            <button
+              onClick={() => exportToSQLAccountingCSV(worksheet, `SQL_Acc_${doc.name.replace(/\s+/g, "_")}.csv`)}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 text-[11px] font-bold shadow-2xs border border-indigo-200 flex items-center gap-1"
+              title="一键导出 SQL Accounting 标准导入 CSV 格式"
+            >
+              <span>SQL Acc 格式</span>
+            </button>
+            <button
+              onClick={() => exportToEInvoiceAuditExcel(worksheet, `LHDN_EInvoice_${doc.name.replace(/\s+/g, "_")}.xlsx`)}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 text-amber-900 text-[11px] font-bold shadow-2xs border border-amber-200 flex items-center gap-1"
+              title="一键导出马来西亚 LHDN 电子发票税务审计报表"
+            >
+              <span>LHDN 电子发票表</span>
+            </button>
+          </div>
 
           <button
             onClick={handleCopyTsv}

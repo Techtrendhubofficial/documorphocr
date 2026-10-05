@@ -8,14 +8,15 @@ import {
   Sparkles,
   Key,
   Crown,
+  FileEdit,
 } from "lucide-react";
 import { CloudStorageStats } from "../types";
 import { PWAInstallButton } from "./pwa/PWAInstallButton";
 import { AVATAR_DATA_URL } from "../assets/avatarBase64";
 
 interface NavbarProps {
-  activeTab: "converter" | "cloud-library";
-  setActiveTab: (tab: "converter" | "cloud-library") => void;
+  activeTab: "converter" | "pdf-editor" | "cloud-library";
+  setActiveTab: (tab: "converter" | "pdf-editor" | "cloud-library") => void;
   cloudStats: CloudStorageStats;
   onBatchAutoSort: () => void;
   isAutoSorting: boolean;
@@ -95,7 +96,23 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>OCR Converter</span>
+            <span>OCR 财务记账</span>
+          </button>
+
+          <button
+            id="tab-pdf-editor-btn"
+            onClick={() => setActiveTab("pdf-editor")}
+            className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 ${
+              activeTab === "pdf-editor"
+                ? "bg-indigo-600 text-white shadow"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <FileEdit className="w-3.5 h-3.5 text-emerald-400" />
+            <span>PDF 智能编辑器</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[9px] font-bold border border-emerald-500/30">
+              FREE
+            </span>
           </button>
           <button
             id="tab-cloud-library-btn"
@@ -200,17 +217,29 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* Mobile Sub-Navbar Tabs */}
-      <div className="md:hidden flex items-center justify-between bg-slate-900 border-t border-slate-800/80 px-3 py-1.5 gap-2 text-xs">
+      <div className="md:hidden flex items-center justify-between bg-slate-900 border-t border-slate-800/80 px-3 py-1.5 gap-1.5 text-xs">
         <button
           onClick={() => setActiveTab("converter")}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-center font-medium flex items-center justify-center space-x-1.5 transition-all ${
+          className={`flex-1 py-1.5 px-2 rounded-lg text-center font-medium flex items-center justify-center space-x-1 transition-all ${
             activeTab === "converter"
               ? "bg-indigo-600 text-white shadow"
               : "text-slate-400 hover:text-slate-200 bg-slate-800/60"
           }`}
         >
           <Sparkles className="w-3 h-3" />
-          <span>OCR 转换器</span>
+          <span>OCR</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("pdf-editor")}
+          className={`flex-1 py-1.5 px-2 rounded-lg text-center font-medium flex items-center justify-center space-x-1 transition-all ${
+            activeTab === "pdf-editor"
+              ? "bg-indigo-600 text-white shadow"
+              : "text-slate-400 hover:text-slate-200 bg-slate-800/60"
+          }`}
+        >
+          <FileEdit className="w-3 h-3 text-emerald-400" />
+          <span>PDF 编辑</span>
         </button>
         <button
           onClick={() => setActiveTab("cloud-library")}

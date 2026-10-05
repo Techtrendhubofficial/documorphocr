@@ -7,15 +7,18 @@ import { OfflineIndicator } from "./components/pwa/OfflineIndicator";
 import { PWAInstallModal } from "./components/pwa/PWAInstallModal";
 import { AdminAccessModal, useAdminAccess } from "./components/AdminAccessModal";
 import { UpgradeModal } from "./components/UpgradeModal";
+import { AiCustomerSupportWidget } from "./components/AiCustomerSupportWidget";
 import { LegalPolicyModal } from "./components/LegalPolicyModal";
 import { AvatarViewerModal } from "./components/AvatarViewerModal";
+import { PdfEditorStudio } from "./components/pdf/PdfEditorStudio";
 import { ConvertedDocument, CloudStorageStats } from "./types";
 import { SAMPLE_PRESETS } from "./data/samplePresets";
 import { CheckCircle2, AlertCircle, Sparkles, Cloud, Download } from "lucide-react";
-import { addExtraPaidUses, addVipDays } from "./services/licenseService";
+import { addExtraPaidUses, addVipDays, setEnterpriseActive } from "./services/licenseService";
+import { initMetaPixel, MetaAnalytics } from "./services/metaPixelService";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<"converter" | "cloud-library">("converter");
+  const [activeTab, setActiveTab] = useState<"converter" | "pdf-editor" | "cloud-library">("converter");
   const [documents, setDocuments] = useState<ConvertedDocument[]>([]);
   const [activeDocument, setActiveDocument] = useState<ConvertedDocument | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -80,6 +83,11 @@ export default function App() {
     }, 6000);
   };
 
+  // Initialize Meta Pixel
+  useEffect(() => {
+    initMetaPixel();
+  }, []);
+
   // Handle Return from Stripe Checkout
   useEffect(() => {
     try {
@@ -93,12 +101,18 @@ export default function App() {
           .then((res) => res.json())
           .then((data) => {
             if (data.paid) {
-              if (data.planId === "vip_monthly" || plan === "vip_monthly") {
+              const currentPlan = data.planId || plan;
+              if (currentPlan === "enterprise") {
+                setEnterpriseActive(true);
                 addVipDays(30);
-                showToast("👑 支付成功！已为您激活 30 天无限次包月 VIP 特权！感谢支持 PAVILION VENTURE ENTERPRISE！", "success");
+                showToast("🚀 支付成功！已为您开通【DocuMorph 企业旗舰版】30天特权（团队无限用量 + 兼容AutoCount/SQL做账导出 + 24h VIP客服）！感谢支持 PAVILION VENTURE ENTERPRISE！", "success");
+              } else if (currentPlan === "pro" || currentPlan === "vip_monthly") {
+                addVipDays(30);
+                showToast("👑 支付成功！已为您激活【专业版 Pro Plan】30 天无限次高精识别特权！感谢支持 PAVILION VENTURE ENTERPRISE！", "success");
               } else {
-                addExtraPaidUses(50);
-                showToast("🎉 支付成功！已为您充值 50 次使用额度！感谢支持 PAVILION VENTURE ENTERPRISE！", "success");
+                addExtraPaidUses(100);
+                addVipDays(30);
+                showToast("🎉 支付成功！已为您充值【入门版 Starter Plan】100 次高精识别额度（30天有效，无自动扣款）！感谢支持 PAVILION VENTURE ENTERPRISE！", "success");
               }
               refreshState();
             } else {
@@ -294,6 +308,43 @@ export default function App() {
     }
 
     initData();
+
+    // Check if user came with ?plan= or returned from success.html with paidPlan / isPremium
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlPlan = urlParams.get("plan");
+      const storedPlan = localStorage.getItem("paidPlan") || localStorage.getItem("plan");
+      const effectivePlan = urlPlan || storedPlan;
+
+      if (localStorage.getItem("isPremium") === "true" || urlPlan) {
+        localStorage.setItem("isPremium", "true");
+        if (effectivePlan) {
+          localStorage.setItem("paidPlan", effectivePlan);
+          localStorage.setItem("plan", effectivePlan);
+        }
+        if (!localStorage.getItem("paidAt")) {
+          localStorage.setItem("paidAt", Date.now().toString());
+        }
+
+        if (effectivePlan === "starter") {
+          addExtraPaidUses(100);
+        } else if (effectivePlan === "ultra" || effectivePlan === "enterprise") {
+          setEnterpriseActive(true);
+        }
+        addVipDays(30);
+        refreshState();
+
+        if (urlPlan || (localStorage.getItem("justUnlocked") !== "true")) {
+          localStorage.setItem("justUnlocked", "true");
+          setNotification({
+            type: "success",
+            message: `🎉 Bayaran Berjaya! Pelan ${(effectivePlan || "VIP").toUpperCase()} telah diaktifkan secara automatik (Auto-Unlock).`,
+          });
+        }
+      }
+    } catch {
+      // silent
+    }
   }, []);
 
   // Process Image OCR
@@ -753,9 +804,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {activeTab === "converter" ? (
+      {/* Main Studio View when PDF Editor active */}
+      {activeTab === "pdf-editor" ? (
+        <PdfEditorStudio onBackToOcr={() => setActiveTab("converter")} />
+      ) : (
+        /* Main Container */
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {activeTab === "converter" ? (
           <div className="space-y-8">
             {/* OCR Upload & Input Section */}
             <OcrUploadSection
@@ -763,6 +818,7 @@ export default function App() {
               onProcessText={handleProcessText}
               isLoading={isLoading}
               loadingStep={loadingStep}
+              onOpenPdfEditor={() => setActiveTab("pdf-editor")}
             />
 
             {/* Converted Document Output with 3 Format Converters */}
@@ -812,6 +868,7 @@ export default function App() {
           />
         )}
       </main>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-8 text-xs text-slate-500">
@@ -925,6 +982,9 @@ export default function App() {
         isOpen={isAvatarModalOpen}
         onClose={() => setIsAvatarModalOpen(false)}
       />
+
+      {/* 24/7 Dedicated AI Customer Support Assistant */}
+      <AiCustomerSupportWidget />
     </div>
   );
 }

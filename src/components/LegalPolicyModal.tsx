@@ -103,7 +103,7 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                   <span className="text-[11px] text-slate-400 block">官方授权网站</span>
                   <span className="font-semibold text-indigo-600 flex items-center gap-1">
                     <Globe className="w-3 h-3" />
-                    https://pavilionventure.com
+                    https://documorphocr.pavilionventure.com
                   </span>
                 </div>
                 <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">

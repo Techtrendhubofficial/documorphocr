@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from "react";
+import { WhatsAppAutomationPanel } from "./WhatsAppAutomationPanel";
+import { MetaAdsTutorialPanel } from "./MetaAdsTutorialPanel";
 import {
   Crown,
   Key,
@@ -15,9 +17,12 @@ import {
   Gift,
   RefreshCw,
   Download,
+  MessageSquare,
+  Target,
 } from "lucide-react";
 import {
   generateCardKey,
+  PlanKeyType,
   buildAdminWhatsAppReplyTemplate,
   getDeviceId,
   getExtraPaidUses,
@@ -30,7 +35,7 @@ import {
 const MASTER_KEY = "888888";
 const ADMIN_STORAGE_KEY = "ocr_app_admin_unlimited_access";
 const USAGE_COUNT_KEY = "ocr_app_guest_usage_count";
-const MAX_FREE_GUEST_USES = 3;
+const MAX_FREE_GUEST_USES = 5;
 
 export interface AdminAccessState {
   isAdmin: boolean;
@@ -159,6 +164,7 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedTemplate, setCopiedTemplate] = useState(false);
+  const [adminTab, setAdminTab] = useState<"whatsapp" | "keys" | "profile" | "meta-ads">("whatsapp");
 
   if (!isOpen) return null;
 
@@ -179,7 +185,7 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
     }
   };
 
-  const handleGenerateKey = (type: "50_USES" | "VIP_MONTH") => {
+  const handleGenerateKey = (type: PlanKeyType) => {
     const card = generateCardKey(type);
     setGeneratedCard(card);
     setCopiedCode(false);
@@ -206,7 +212,7 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div className="relative w-full max-w-3xl rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
         <button
           onClick={onClose}
           className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
@@ -216,6 +222,8 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
 
         {isAdmin ? (
           <div className="space-y-5">
+            {/* Header */}
+            
             {/* Header */}
             <div className="text-center pt-2">
               <div className="w-14 h-14 mx-auto mb-2 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600 shadow-sm">
@@ -232,7 +240,170 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
               </p>
             </div>
 
-            {/* Status card */}
+            {/* Navigation Tabs */}
+            <div className="flex rounded-xl bg-slate-100 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setAdminTab("whatsapp")}
+                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  adminTab === "whatsapp"
+                    ? "bg-white text-emerald-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <MessageSquare className="w-4 h-4 text-emerald-600" />
+                <span>WhatsApp 自动化</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab("keys")}
+                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  adminTab === "keys"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Gift className="w-4 h-4 text-indigo-600" />
+                <span>卡密发货生成器</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab("meta-ads")}
+                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  adminTab === "meta-ads"
+                    ? "bg-white text-blue-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Target className="w-4 h-4 text-blue-600" />
+                <span>FB 广告与 Pixel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab("profile")}
+                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  adminTab === "profile"
+                    ? "bg-white text-slate-800 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Crown className="w-4 h-4 text-amber-500" />
+                <span>公户与商业资产</span>
+              </button>
+            </div>
+
+            {/* TAB 1: WhatsApp Automation Engine */}
+            {adminTab === "whatsapp" && (
+              <div className="animate-in fade-in duration-150">
+                <WhatsAppAutomationPanel />
+              </div>
+            )}
+
+            {/* TAB 2: Card Key Generator */}
+            {adminTab === "keys" && (
+              <div className="space-y-4 animate-in fade-in duration-150">
+                {/* KEY GENERATOR TOOL FOR MONEY-MAKING */}
+            <div className="p-4 rounded-xl border-2 border-indigo-500/30 bg-indigo-50/40 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <Gift className="w-4 h-4 text-indigo-600" />
+                  <h4 className="text-xs font-bold text-indigo-950 uppercase tracking-wide">
+                    🎟️ 客户激活码 / 卡密生成与发货
+                  </h4>
+                </div>
+                <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 font-semibold">
+                  收到转账后点此生成
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600">
+                当客人在 WhatsApp 转账付款后，点击下方按钮生成专属激活码发给客户即可：
+              </p>
+
+              {/* Action buttons for 3 tiers */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleGenerateKey("STARTER_100")}
+                  className="py-2.5 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] shadow-xs transition-all active:scale-95 flex items-center justify-center space-x-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>入门版 RM49 (100次)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateKey("PRO_UNLIMITED")}
+                  className="py-2.5 px-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px] shadow-xs transition-all active:scale-95 flex items-center justify-center space-x-1"
+                >
+                  <Crown className="w-3.5 h-3.5 text-slate-950 shrink-0" />
+                  <span>专业版 RM199 (无限月卡)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateKey("ENTERPRISE_TEAM")}
+                  className="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-400 font-bold text-[11px] shadow-xs transition-all active:scale-95 flex items-center justify-center space-x-1"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>企业旗舰 RM599 (定制对接)</span>
+                </button>
+              </div>
+
+              {/* Generated display */}
+              {generatedCard && (
+                <div className="mt-3 p-3 bg-white rounded-xl border border-indigo-200 space-y-2 animate-in fade-in duration-200 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      已生成【{generatedCard.label}】：
+                    </span>
+                    <button
+                      onClick={handleCopyCode}
+                      className="px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold flex items-center space-x-1 transition-colors"
+                    >
+                      {copiedCode ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600" />
+                          <span className="text-emerald-700">已复制卡密</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>仅复制卡密</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="p-2.5 bg-slate-900 text-emerald-400 font-mono text-center font-bold tracking-widest text-base rounded-lg select-all">
+                    {generatedCard.code}
+                  </div>
+
+                  {/* One-click WhatsApp Full Reply Copy */}
+                  <button
+                    onClick={handleCopyTemplate}
+                    className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center space-x-1.5 shadow-xs transition-all"
+                  >
+                    {copiedTemplate ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>已复制整段 WhatsApp 回复文案！直接粘贴给客户</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        <span>📋 一键复制整段 WhatsApp 发货文案</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+              </div>
+            )}
+
+            {/* TAB 3: Business Entity & Assets */}
+            {adminTab === "profile" && (
+              <div className="space-y-4 animate-in fade-in duration-150">
+                {/* Status card */}
             <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5 text-slate-600">
               <div className="flex justify-between items-center">
                 <span>当前设备特权：</span>
@@ -316,94 +487,15 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
                 </div>
               </div>
             </div>
-
-            {/* KEY GENERATOR TOOL FOR MONEY-MAKING */}
-            <div className="p-4 rounded-xl border-2 border-indigo-500/30 bg-indigo-50/40 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <Gift className="w-4 h-4 text-indigo-600" />
-                  <h4 className="text-xs font-bold text-indigo-950 uppercase tracking-wide">
-                    🎟️ 客户激活码 / 卡密生成与发货
-                  </h4>
-                </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 font-semibold">
-                  收到转账后点此生成
-                </span>
               </div>
-              <p className="text-[11px] text-slate-600">
-                当客人在 WhatsApp 转账付款后，点击下方按钮生成专属激活码发给客户即可：
-              </p>
+            )}
 
-              {/* Action buttons */}
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleGenerateKey("50_USES")}
-                  className="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition-all active:scale-95 flex items-center justify-center space-x-1.5"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>生成 50 次码 (RM 9.90)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGenerateKey("VIP_MONTH")}
-                  className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold text-xs shadow-xs transition-all active:scale-95 flex items-center justify-center space-x-1.5"
-                >
-                  <Crown className="w-3.5 h-3.5 text-amber-400" />
-                  <span>生成包月 VIP 码 (RM 29)</span>
-                </button>
+            {/* TAB 4: Meta Ads & Pixel */}
+            {adminTab === "meta-ads" && (
+              <div className="animate-in fade-in duration-150">
+                <MetaAdsTutorialPanel />
               </div>
-
-              {/* Generated display */}
-              {generatedCard && (
-                <div className="mt-3 p-3 bg-white rounded-xl border border-indigo-200 space-y-2 animate-in fade-in duration-200 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      已生成【{generatedCard.label}】：
-                    </span>
-                    <button
-                      onClick={handleCopyCode}
-                      className="px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold flex items-center space-x-1 transition-colors"
-                    >
-                      {copiedCode ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          <span className="text-emerald-700">已复制卡密</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>仅复制卡密</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="p-2.5 bg-slate-900 text-emerald-400 font-mono text-center font-bold tracking-widest text-base rounded-lg select-all">
-                    {generatedCard.code}
-                  </div>
-
-                  {/* One-click WhatsApp Full Reply Copy */}
-                  <button
-                    onClick={handleCopyTemplate}
-                    className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center space-x-1.5 shadow-xs transition-all"
-                  >
-                    {copiedTemplate ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>已复制整段 WhatsApp 回复文案！直接粘贴给客户</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="w-3.5 h-3.5" />
-                        <span>📋 一键复制整段 WhatsApp 发货文案</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
-
+            )}
             {/* Actions */}
             <div className="pt-2 flex justify-between items-center gap-3">
               <button
@@ -446,10 +538,10 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
             <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs text-amber-900">
               <div className="flex justify-between items-center font-medium">
                 <span>普通客人体验额度：</span>
-                <span className="font-bold text-amber-700">剩余 {remainingFreeUses} 次 / 共 3 次</span>
+                <span className="font-bold text-amber-700">剩余 {remainingFreeUses} 次 / 共 5 次 (免费试用)</span>
               </div>
               <p className="text-[11px] text-amber-700 mt-1">
-                客人用完 3 次后将自动唤醒您的 WhatsApp <strong>({OWNER_WHATSAPP_DISPLAY})</strong> 进行购买。
+                客人用完 5 次免费试用后将自动唤醒您的 WhatsApp 与 Stripe 收银台 <strong>({OWNER_WHATSAPP_DISPLAY})</strong> 进行购买。
               </p>
             </div>
 

@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
-‘
+
 const svgPath = path.resolve('public/icon.svg');
 const svgBuffer = fs.readFileSync(svgPath);
 
@@ -10,7 +10,7 @@ async function generate() {
 
   // 1. pwa-192x192.png
   await sharp(svgBuffer)
-    .6resize(192, 192)
+    .resize(192, 192)
     .png()
     .toFile(path.resolve('public/pwa-192x192.png'));
   console.log('✓ pwa-192x192.png generated');

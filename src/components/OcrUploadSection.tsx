@@ -8,14 +8,19 @@ import {
   X,
   FileText,
   HelpCircle,
+  ArrowRight,
+  FileEdit,
 } from "lucide-react";
 import { SAMPLE_PRESETS, SamplePreset } from "../data/samplePresets";
+import { convertPdfPageToImage } from "../services/pdfRenderer";
+import { Loader2, FileCode } from "lucide-react";
 
 interface OcrUploadSectionProps {
   onProcessImage: (base64: string, mimeType: string, filename: string) => void;
   onProcessText: (text: string, title?: string) => void;
   isLoading: boolean;
   loadingStep: string;
+  onOpenPdfEditor?: () => void;
 }
 
 export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
@@ -23,8 +28,10 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
   onProcessText,
   isLoading,
   loadingStep,
+  onOpenPdfEditor,
 }) => {
   const [dragActive, setDragActive] = useState(false);
+  const [isConvertingPdf, setIsConvertingPdf] = useState(false);
   const [selectedImage, setSelectedImage] = useState<{
     base64: string;
     mimeType: string;
@@ -59,11 +66,35 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
     }
   };
 
-  const handleFile = (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      alert("Please select a valid image file (PNG, JPG, WebP, etc.)");
+  const handleFile = async (file: File) => {
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+
+    if (!isImage && !isPdf) {
+      alert("请选择支持的图片（PNG, JPG, WebP）或 PDF 电子发票文件！");
       return;
     }
+
+    if (isPdf) {
+      setIsConvertingPdf(true);
+      try {
+        const buffer = await file.arrayBuffer();
+        const { base64, mimeType } = await convertPdfPageToImage(buffer, 1);
+        setSelectedImage({
+          base64,
+          mimeType,
+          name: file.name,
+        });
+        setInputMode("image");
+      } catch (err: any) {
+        console.error("PDF preview error:", err);
+        alert("无法解析该 PDF 文件。请确认该 PDF 没有设置密码保护，或尝试在顶部【PDF 智能编辑器】中直接打开。");
+      } finally {
+        setIsConvertingPdf(false);
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (event) => {
       const result = event.target?.result as string;
@@ -94,6 +125,31 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden mb-8">
+            {/* PDF Pro Editor Promotion Banner */}
+      {onOpenPdfEditor && (
+        <div className="bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-indigo-500/10 border-b border-emerald-500/20 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center space-x-2">
+            <span className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+              新
+            </span>
+            <span className="font-bold text-slate-800">
+              📄 全新上线：免费 PDF 智能编辑器（替代 Microsoft / Adobe 昂贵订阅）
+            </span>
+            <span className="hidden md:inline text-slate-500 text-[11px]">
+              — 手写电子签名、盖公司公章、文字修改、隐私涂黑、防伪水印与合并拆分！
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenPdfEditor}
+            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs flex items-center gap-1 transition-all active:scale-95"
+          >
+            <span>立即进入 PDF 编辑器</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       {/* Header bar */}
       <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
         <div>
@@ -155,19 +211,33 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/*,application/pdf,.pdf"
                   onChange={handleFileInput}
                   className="hidden"
                 />
-                <div className="w-14 h-14 mx-auto mb-3 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-                  <Upload className="w-6 h-6" />
-                </div>
-                <h3 className="text-sm font-semibold text-slate-800">
-                  Drop your document scan or image here, or{" "}
-                  <span className="text-indigo-600 underline">browse files</span>
-                </h3>
+                {isConvertingPdf ? (
+                  <div className="py-4">
+                    <Loader2 className="w-10 h-10 text-indigo-600 animate-spin mx-auto mb-2" />
+                    <h3 className="text-sm font-bold text-slate-800">
+                      📄 正在高速解析 PDF 电子文档...
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      提取高清页面结构并准备 AI OCR 财务对账识别
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="w-14 h-14 mx-auto mb-3 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                      <Upload className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-slate-800">
+                      拖拽或点击上传 <span className="text-rose-600 font-bold">PDF 电子发票</span> 或图片收据，或{" "}
+                      <span className="text-indigo-600 underline">浏览电脑/手机文件</span>
+                    </h3>
+                  </>
+                )}
                 <p className="text-xs text-slate-500 mt-1">
-                  Supports PNG, JPG, JPEG, WebP (Receipts, tables, handwritten memos, contracts, invoices)
+                  全面支持 PDF 电子发票、PNG, JPG, JPEG, WebP (发票、水单、收据、表格拍照、报表汇总)
                 </p>
                 <div className="mt-4 flex items-center justify-center space-x-4 text-xs text-slate-400">
                   <span className="flex items-center space-x-1">
