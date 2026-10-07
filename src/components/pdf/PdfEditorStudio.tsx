@@ -26,8 +26,19 @@ import {
   Undo2,
   X,
   FileCheck,
+  Eraser,
+  Copy,
+  Clipboard,
+  Maximize2,
+  Edit3,
+  Check,
 } from "lucide-react";
-import { loadPdfDocument, renderPageToCanvas } from "../../services/pdfRenderer";
+import {
+  loadPdfDocument,
+  renderPageToCanvas,
+  extractPageTextItems,
+  ExtractedTextItem,
+} from "../../services/pdfRenderer";
 import {
   TextAnnotation,
   ImageAnnotation,
@@ -52,7 +63,7 @@ interface PdfEditorStudioProps {
 
 export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr }) => {
   // Document state
-  const [pdfBuffer, setPdfBuffer] = useState<ArrayBuffer | null>(null);
+  const [pdfBuffer, setPdfBuffer] = useState<ArrayBuffer | Uint8Array | null>(null);
   const [pdfDoc, setPdfDoc] = useState<any | null>(null);
   const [fileName, setFileName] = useState<string>("document.pdf");
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -64,10 +75,14 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
 
   // Active Tool
   const [activeTool, setActiveTool] = useState<
-    "select" | "text" | "redact" | "pen" | "highlight"
+    "select" | "edit-original" | "erase" | "text" | "redact" | "pen" | "highlight"
   >("select");
 
-  // Selected element for repositioning / resizing
+  // Extracted original text items for interactive text layer & in-place editing
+  const [originalTextItems, setOriginalTextItems] = useState<ExtractedTextItem[]>([]);
+  const [isLoadingText, setIsLoadingText] = useState(false);
+
+  // Selected element for repositioning / resizing / copying
   const [selectedElement, setSelectedElement] = useState<{
     type: "text" | "image" | "redaction";
     id: string;
@@ -78,11 +93,26 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
   const [currentFontSize, setCurrentFontSize] = useState(16);
   const [isBold, setIsBold] = useState(false);
 
-  // Pen / Drawing layer
+  // Eraser options: whiteout (抹白消除) or blackout (涂黑保密)
+  const [eraseMode, setEraseMode] = useState<"whiteout" | "blackout">("whiteout");
+
+  // Pen tool mode: regular pen vs whiteout brush eraser
+  const [penMode, setPenMode] = useState<"pen" | "whiteout">("pen");
+
+  // Internal clipboard for copying & pasting annotations
+  const [clipboardItem, setClipboardItem] = useState<{
+    type: "text" | "image" | "redaction";
+    data: any;
+  } | null>(null);
+
+  // Auto-fit flag
+  const [hasAutoFitted, setHasAutoFitted] = useState(false);
+
+  // Drawing layer
   const [isDrawing, setIsDrawing] = useState(false);
   const drawingCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Redaction drag creation
+  // Redaction / Eraser drag creation
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
 
@@ -104,12 +134,44 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  // 1. Fit Full A4 Page into view (完整展现整页A4，居中且完全可见无需强制滚动)
+  const handleFitPage = (showFeedback = true) => {
+    if (!containerRef.current || !pdfCanvasRef.current) return;
+    const container = containerRef.current;
+    const canvas = pdfCanvasRef.current;
+    if (!canvas.width || !canvas.height) return;
+
+    const availW = Math.max(200, container.clientWidth - 32);
+    const availH = Math.max(200, container.clientHeight - 32);
+    const scaleW = availW / canvas.width;
+    const scaleH = availH / canvas.height;
+    const bestScale = Math.min(scaleW, scaleH);
+    const targetZoom = Math.max(0.25, Math.min(2.0, Math.round(bestScale * 100) / 100));
+    setZoom(targetZoom);
+    if (showFeedback) {
+      showToast(`已完美适应整页 A4 (${Math.round(targetZoom * 100)}%)`);
+    }
+  };
+
+  // 2. Fit Width (适应视窗宽度)
+  const handleFitWidth = () => {
+    if (!containerRef.current || !pdfCanvasRef.current) return;
+    const container = containerRef.current;
+    const canvas = pdfCanvasRef.current;
+    if (!canvas.width) return;
+    const availW = Math.max(200, container.clientWidth - 32);
+    const targetZoom = Math.max(0.3, Math.min(2.0, Math.round((availW / canvas.width) * 100) / 100));
+    setZoom(targetZoom);
+    showToast(`已适应页面宽度 (${Math.round(targetZoom * 100)}%)`);
+  };
+
   // Load PDF when buffer changes
   useEffect(() => {
     if (!pdfBuffer) return;
 
     let isMounted = true;
     setIsLoadingPdf(true);
+    setHasAutoFitted(false);
 
     loadPdfDocument(pdfBuffer)
       .then((doc) => {
@@ -122,7 +184,7 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
       .catch((err) => {
         console.error("Error loading PDF document:", err);
         setIsLoadingPdf(false);
-        alert("无法打开此 PDF 文件，可能文件已损坏或设置了密码。");
+        showToast("无法打开此 PDF 文件，请检查文件是否损坏或设置了密码。");
       });
 
     return () => {
@@ -130,20 +192,35 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     };
   }, [pdfBuffer]);
 
-  // Render current page when page or pdfDoc changes
+  // Render current page and extract text when page or pdfDoc changes
   useEffect(() => {
     if (!pdfDoc || !pdfCanvasRef.current || currentPage < 1) return;
 
     const canvas = pdfCanvasRef.current;
     renderPageToCanvas(pdfDoc, currentPage, canvas)
       .then(() => {
-        // Clear or sync drawing canvas
         syncDrawingCanvas();
+        if (!hasAutoFitted) {
+          setTimeout(() => {
+            handleFitPage(false);
+            setHasAutoFitted(true);
+          }, 80);
+        }
       })
       .catch((err) => console.error("Error rendering page:", err));
+
+    setIsLoadingText(true);
+    extractPageTextItems(pdfDoc, currentPage)
+      .then((items) => {
+        setOriginalTextItems(items);
+        setIsLoadingText(false);
+      })
+      .catch((e) => {
+        console.error("Text extract error:", e);
+        setIsLoadingText(false);
+      });
   }, [pdfDoc, currentPage, zoom]);
 
-  // Sync drawing canvas overlay with page canvas dimensions
   const syncDrawingCanvas = () => {
     if (!pdfCanvasRef.current || !drawingCanvasRef.current) return;
     const pageCanvas = pdfCanvasRef.current;
@@ -151,7 +228,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     drawCanvas.width = pageCanvas.width;
     drawCanvas.height = pageCanvas.height;
 
-    // Load existing drawing for this page if exists
     const currentEdits = pageEdits[currentPage];
     if (currentEdits?.drawings && currentEdits.drawings.length > 0) {
       const ctx = drawCanvas.getContext("2d");
@@ -165,7 +241,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     }
   };
 
-  // Handle uploading PDF from user
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -174,26 +249,26 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     setFileName(file.name);
     setPdfBuffer(buffer);
     setPageEdits({});
+    setHasAutoFitted(false);
     showToast(`成功打开: ${file.name}`);
   };
 
-  // Open Sample Invoice PDF
   const handleLoadSamplePdf = async () => {
     setIsLoadingPdf(true);
     try {
       const sampleBytes = await createSampleInvoicePdf();
       setFileName("Sample_Commercial_Invoice.pdf");
-      setPdfBuffer(sampleBytes.buffer);
+      setPdfBuffer(sampleBytes);
       setPageEdits({});
-      showToast("已打开示例商业发票 / 合同！您可以自由测试签名、盖章与修改文字。");
+      setHasAutoFitted(false);
+      showToast("已打开示例商业发票！您可以编辑原文、消除区域、手写签名或复制粘贴。");
     } catch (err: any) {
-      alert("加载示例失败: " + err.message);
+      showToast("加载示例失败: " + err.message);
     } finally {
       setIsLoadingPdf(false);
     }
   };
 
-  // Helper to get or init current page edits
   const getCurrentPageEdits = (): PageEdits => {
     return (
       pageEdits[currentPage] || {
@@ -205,7 +280,92 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     );
   };
 
-  // Click on Page to add text or place items
+  const handleConvertOriginalTextToEditable = (item: ExtractedTextItem) => {
+    const whitePatch: RedactionAnnotation = {
+      id: "patch_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
+      x: Math.max(0, item.xPct - 0.2),
+      y: Math.max(0, item.yPct - 0.1),
+      width: Math.min(100 - item.xPct, item.widthPct + 0.6),
+      height: Math.min(100 - item.yPct, item.heightPct + 0.4),
+      color: "#ffffff",
+    };
+
+    const newText: TextAnnotation = {
+      id: "txt_" + Date.now(),
+      x: item.xPct,
+      y: item.yPct,
+      text: item.str,
+      fontSize: item.fontSizePt,
+      color: "#0f172a",
+      backgroundColor: "#ffffff",
+      originalTextId: item.id,
+      width: item.widthPct,
+    };
+
+    setPageEdits((prev) => {
+      const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+      return {
+        ...prev,
+        [currentPage]: {
+          ...cur,
+          redactions: [...cur.redactions, whitePatch],
+          texts: [...cur.texts, newText],
+        },
+      };
+    });
+
+    setSelectedElement({ type: "text", id: newText.id });
+    setActiveTool("select");
+    showToast(`已开启原文编辑：输入新内容即可替换原字（原字已自动涂白擦除）！`);
+  };
+
+  const handleConvertAllPageTextToEditable = () => {
+    if (originalTextItems.length === 0) {
+      showToast("当前页未检测到可选文本图元（可能是纯扫描图片）");
+      return;
+    }
+    const cur = pageEdits[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+    const newPatches: RedactionAnnotation[] = [];
+    const newTexts: TextAnnotation[] = [];
+
+    originalTextItems.forEach((item, idx) => {
+      if (cur.texts.some((t) => t.originalTextId === item.id)) return;
+
+      newPatches.push({
+        id: "patch_all_" + Date.now() + "_" + idx,
+        x: Math.max(0, item.xPct - 0.2),
+        y: Math.max(0, item.yPct - 0.1),
+        width: Math.min(100 - item.xPct, item.widthPct + 0.6),
+        height: Math.min(100 - item.yPct, item.heightPct + 0.4),
+        color: "#ffffff",
+      });
+
+      newTexts.push({
+        id: "txt_all_" + Date.now() + "_" + idx,
+        x: item.xPct,
+        y: item.yPct,
+        text: item.str,
+        fontSize: item.fontSizePt,
+        color: "#0f172a",
+        backgroundColor: "#ffffff",
+        originalTextId: item.id,
+        width: item.widthPct,
+      });
+    });
+
+    setPageEdits((prev) => ({
+      ...prev,
+      [currentPage]: {
+        ...cur,
+        redactions: [...cur.redactions, ...newPatches],
+        texts: [...cur.texts, ...newTexts],
+      },
+    }));
+
+    setActiveTool("select");
+    showToast(`已将本页 ${newTexts.length} 处文本全部转换为可自由修改图元！`);
+  };
+
   const handlePageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (activeTool !== "text") return;
 
@@ -221,6 +381,7 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
       fontSize: currentFontSize,
       color: currentTextColor,
       isBold: isBold,
+      backgroundColor: "#ffffff",
     };
 
     setPageEdits((prev) => {
@@ -238,11 +399,10 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     setActiveTool("select");
   };
 
-  // Add signature or stamp image
   const handleAddImageAnnotation = (dataUrl: string, defaultWidth: number = 25) => {
     const newImage: ImageAnnotation = {
       id: "img_" + Date.now(),
-      x: 35, // centered horizontally
+      x: 35,
       y: 40,
       width: defaultWidth,
       height: defaultWidth * 0.5,
@@ -265,9 +425,8 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     showToast("已成功放置！您可以拖拽调整位置或在右侧调整大小。");
   };
 
-  // Redaction Drag Handlers
   const handleRedactionMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (activeTool !== "redact") return;
+    if (activeTool !== "redact" && activeTool !== "erase") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
     const y = ((e.clientY - rect.top) / rect.height) * 100;
@@ -276,7 +435,7 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
   };
 
   const handleRedactionMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (activeTool !== "redact" || !dragStart) return;
+    if ((activeTool !== "redact" && activeTool !== "erase") || !dragStart) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
     const y = ((e.clientY - rect.top) / rect.height) * 100;
@@ -284,21 +443,28 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
   };
 
   const handleRedactionMouseUp = () => {
-    if (activeTool !== "redact" || !dragStart || !dragCurrent) return;
+    if ((activeTool !== "redact" && activeTool !== "erase") || !dragStart || !dragCurrent) return;
 
     const x = Math.min(dragStart.x, dragCurrent.x);
     const y = Math.min(dragStart.y, dragCurrent.y);
     const width = Math.abs(dragCurrent.x - dragStart.x);
     const height = Math.abs(dragCurrent.y - dragStart.y);
 
-    if (width > 2 && height > 1) {
+    if (width > 1.5 && height > 0.8) {
+      const color =
+        activeTool === "erase"
+          ? "#ffffff"
+          : eraseMode === "whiteout"
+          ? "#ffffff"
+          : "#000000";
+
       const newRedaction: RedactionAnnotation = {
         id: "red_" + Date.now(),
         x,
         y,
         width,
         height,
-        color: "#000000",
+        color,
       };
 
       setPageEdits((prev) => {
@@ -311,7 +477,7 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
           },
         };
       });
-      showToast("已遮盖敏感信息！");
+      showToast(color === "#ffffff" ? "⚪ 已涂白消除该区域内容！" : "⚫ 已黑色保密遮盖该区域！");
     }
 
     setDragStart(null);
@@ -319,7 +485,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     setActiveTool("select");
   };
 
-  // Freehand Pen / Highlighter Drawing
   const handleDrawMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (activeTool !== "pen" && activeTool !== "highlight") return;
     const canvas = drawingCanvasRef.current;
@@ -338,9 +503,14 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     ctx.moveTo(x, y);
 
     if (activeTool === "highlight") {
-      ctx.strokeStyle = "rgba(250, 204, 21, 0.45)"; // Translucent yellow
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
       ctx.lineWidth = 24;
       ctx.lineCap = "square";
+    } else if (penMode === "whiteout") {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 20;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
     } else {
       ctx.strokeStyle = currentTextColor;
       ctx.lineWidth = 4;
@@ -385,7 +555,225 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     });
   };
 
-  // Rotate Current Page
+  const handleCopySelected = () => {
+    if (!selectedElement) {
+      showToast("请先点击选中要复制的文字、印章或消除块");
+      return;
+    }
+    const cur = getCurrentPageEdits();
+    if (selectedElement.type === "text") {
+      const item = cur.texts.find((t) => t.id === selectedElement.id);
+      if (item) {
+        setClipboardItem({ type: "text", data: { ...item } });
+        navigator.clipboard?.writeText(item.text).catch(() => {});
+        showToast(`已复制文字：“${item.text.slice(0, 18)}”！按 Ctrl+V 或点击“粘贴”`);
+      }
+    } else if (selectedElement.type === "image") {
+      const item = cur.images.find((i) => i.id === selectedElement.id);
+      if (item) {
+        setClipboardItem({ type: "image", data: { ...item } });
+        showToast("已复制印章/签名！按 Ctrl+V 或点击“粘贴”");
+      }
+    } else if (selectedElement.type === "redaction") {
+      const item = cur.redactions.find((r) => r.id === selectedElement.id);
+      if (item) {
+        setClipboardItem({ type: "redaction", data: { ...item } });
+        showToast("已复制消除色块！按 Ctrl+V 或点击“粘贴”");
+      }
+    }
+  };
+
+  const handlePasteAction = async () => {
+    try {
+      const clipText = await navigator.clipboard?.readText();
+      if (clipText && clipText.trim()) {
+        const newText: TextAnnotation = {
+          id: "txt_" + Date.now(),
+          x: 40,
+          y: 45,
+          text: clipText.trim(),
+          fontSize: currentFontSize,
+          color: currentTextColor,
+          isBold: isBold,
+          backgroundColor: "#ffffff",
+        };
+        setPageEdits((prev) => {
+          const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+          return {
+            ...prev,
+            [currentPage]: { ...cur, texts: [...cur.texts, newText] },
+          };
+        });
+        setSelectedElement({ type: "text", id: newText.id });
+        showToast(`📋 已粘贴剪贴板文字到 PDF！`);
+        return;
+      }
+    } catch (_) {}
+
+    if (clipboardItem) {
+      if (clipboardItem.type === "text") {
+        const dup: TextAnnotation = {
+          ...clipboardItem.data,
+          id: "txt_" + Date.now(),
+          x: Math.min(85, clipboardItem.data.x + 3),
+          y: Math.min(85, clipboardItem.data.y + 3),
+        };
+        setPageEdits((prev) => {
+          const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+          return {
+            ...prev,
+            [currentPage]: { ...cur, texts: [...cur.texts, dup] },
+          };
+        });
+        setSelectedElement({ type: "text", id: dup.id });
+        showToast("📋 已粘贴文字副本！");
+      } else if (clipboardItem.type === "image") {
+        const dup: ImageAnnotation = {
+          ...clipboardItem.data,
+          id: "img_" + Date.now(),
+          x: Math.min(80, clipboardItem.data.x + 4),
+          y: Math.min(80, clipboardItem.data.y + 4),
+        };
+        setPageEdits((prev) => {
+          const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+          return {
+            ...prev,
+            [currentPage]: { ...cur, images: [...cur.images, dup] },
+          };
+        });
+        setSelectedElement({ type: "image", id: dup.id });
+        showToast("📋 已粘贴印章/签名副本！");
+      } else if (clipboardItem.type === "redaction") {
+        const dup: RedactionAnnotation = {
+          ...clipboardItem.data,
+          id: "red_" + Date.now(),
+          x: Math.min(80, clipboardItem.data.x + 3),
+          y: Math.min(80, clipboardItem.data.y + 3),
+        };
+        setPageEdits((prev) => {
+          const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+          return {
+            ...prev,
+            [currentPage]: { ...cur, redactions: [...cur.redactions, dup] },
+          };
+        });
+        setSelectedElement({ type: "redaction", id: dup.id });
+        showToast("📋 已粘贴涂抹消除块副本！");
+      }
+    } else {
+      showToast("剪贴板为空，请先在其他位置或文档中复制内容");
+    }
+  };
+
+  const handleDeleteSelected = () => {
+    if (!selectedElement) return;
+    setPageEdits((prev) => {
+      const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+      if (selectedElement.type === "text") {
+        return {
+          ...prev,
+          [currentPage]: { ...cur, texts: cur.texts.filter((t) => t.id !== selectedElement.id) },
+        };
+      }
+      if (selectedElement.type === "image") {
+        return {
+          ...prev,
+          [currentPage]: { ...cur, images: cur.images.filter((i) => i.id !== selectedElement.id) },
+        };
+      }
+      if (selectedElement.type === "redaction") {
+        return {
+          ...prev,
+          [currentPage]: { ...cur, redactions: cur.redactions.filter((r) => r.id !== selectedElement.id) },
+        };
+      }
+      return prev;
+    });
+    setSelectedElement(null);
+    showToast("已消除/删除所选元素");
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const isInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (!isInput && selectedElement) {
+          e.preventDefault();
+          handleDeleteSelected();
+        }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        if (!isInput && selectedElement) {
+          handleCopySelected();
+        }
+      }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+
+      const items = e.clipboardData?.items;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.indexOf("image") !== -1) {
+            const blob = items[i].getAsFile();
+            if (blob) {
+              e.preventDefault();
+              const reader = new FileReader();
+              reader.onload = (loadEvt) => {
+                const dataUrl = loadEvt.target?.result as string;
+                if (dataUrl) {
+                  handleAddImageAnnotation(dataUrl, 28);
+                  showToast("🖼️ 已粘贴剪贴板图片/签名到 PDF！可自由移动与缩放。");
+                }
+              };
+              reader.readAsDataURL(blob);
+              return;
+            }
+          }
+        }
+      }
+
+      const pastedText = e.clipboardData?.getData("text");
+      if (pastedText && pastedText.trim()) {
+        e.preventDefault();
+        const newText: TextAnnotation = {
+          id: "txt_" + Date.now(),
+          x: 40,
+          y: 45,
+          text: pastedText.trim(),
+          fontSize: currentFontSize,
+          color: currentTextColor,
+          isBold: isBold,
+          backgroundColor: "#ffffff",
+        };
+        setPageEdits((prev) => {
+          const cur = prev[currentPage] || { texts: [], images: [], redactions: [], drawings: [] };
+          return {
+            ...prev,
+            [currentPage]: { ...cur, texts: [...cur.texts, newText] },
+          };
+        });
+        setSelectedElement({ type: "text", id: newText.id });
+        showToast("📋 已粘贴文字到 PDF！");
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("paste", handlePaste);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("paste", handlePaste);
+    };
+  }, [selectedElement, clipboardItem, currentPage]);
+
   const handleRotateCurrentPage = async () => {
     if (!pdfBuffer) return;
     try {
@@ -400,7 +788,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     }
   };
 
-  // Delete Current Page
   const handleDeleteCurrentPage = async () => {
     if (!pdfBuffer || totalPages <= 1) {
       alert("不能删除单页 PDF 的唯一页面。");
@@ -421,7 +808,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     }
   };
 
-  // Add Blank Page
   const handleAddBlankPage = async () => {
     if (!pdfBuffer) return;
     try {
@@ -436,7 +822,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     }
   };
 
-  // Apply Watermark
   const handleApplyWatermark = async (text: string, opacity: number, color: string) => {
     if (!pdfBuffer) return;
     try {
@@ -451,7 +836,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     }
   };
 
-  // Clear current page annotations
   const handleClearCurrentPageEdits = () => {
     if (!confirm("确定要清除当前页所有添加的文字、签名、公章与标注吗？")) return;
     setPageEdits((prev) => ({
@@ -467,7 +851,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
     showToast("已清空当前页标注");
   };
 
-  // Export & Download PDF
   const handleExportPdf = async () => {
     if (!pdfBuffer) return;
     try {
@@ -496,7 +879,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] bg-slate-900 text-slate-100 overflow-hidden select-none">
-      {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-20 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center space-x-2 text-xs font-bold animate-in slide-in-from-top-4">
           <Sparkles className="w-4 h-4 shrink-0 text-emerald-200" />
@@ -506,7 +888,6 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
 
       {/* Top Studio Toolbar */}
       <div className="h-14 bg-slate-950 border-b border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0">
-        {/* Left: Mode Title & File Name */}
         <div className="flex items-center space-x-3 truncate">
           {onBackToOcr && (
             <button
@@ -522,19 +903,18 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
             <span className="px-2 py-0.5 rounded-md bg-indigo-600/30 text-indigo-400 border border-indigo-500/40 text-[10px] font-bold shrink-0">
               PDF PRO
             </span>
-            <span className="text-xs font-bold text-slate-200 truncate max-w-[140px] sm:max-w-[220px]">
+            <span className="text-xs font-bold text-slate-200 truncate max-w-[130px] sm:max-w-[200px]">
               {fileName}
             </span>
           </div>
         </div>
 
-        {/* Center: Tools (Desktop) */}
         {pdfBuffer && (
-          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 gap-1 text-xs">
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 gap-1 text-xs overflow-x-auto max-w-2xl">
             <button
               type="button"
               onClick={() => setActiveTool("select")}
-              className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+              className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 shrink-0 ${
                 activeTool === "select"
                   ? "bg-indigo-600 text-white font-bold"
                   : "text-slate-400 hover:text-slate-200"
@@ -547,598 +927,7 @@ export const PdfEditorStudio: React.FC<PdfEditorStudioProps> = ({ onBackToOcr })
 
             <button
               type="button"
-              onClick={() => setActiveTool("text")}
-              className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-                activeTool === "text"
-                  ? "bg-indigo-600 text-white font-bold"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-              title="点击页面插入文字"
-            >
-              <Type className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">加文字</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsSignatureModalOpen(true)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors flex items-center gap-1"
-              title="电子手写签名"
-            >
-              <PenTool className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="hidden md:inline">手写签名</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsStampModalOpen(true)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors flex items-center gap-1"
-              title="盖公司公章"
-            >
-              <Award className="w-3.5 h-3.5 text-rose-400" />
-              <span className="hidden md:inline">盖公章</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTool("redact")}
-              className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-                activeTool === "redact"
-                  ? "bg-rose-700 text-white font-bold"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-              title="拖拽涂抹遮盖敏感信息"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">涂抹遮盖</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTool(activeTool === "highlight" ? "select" : "highlight")}
-              className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-                activeTool === "highlight"
-                  ? "bg-amber-500 text-slate-950 font-bold"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-              title="荧光高亮笔"
-            >
-              <Highlighter className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">荧光笔</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsWatermarkModalOpen(true)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors flex items-center gap-1"
-              title="批量加防伪水印"
-            >
-              <Droplets className="w-3.5 h-3.5 text-teal-400" />
-              <span className="hidden lg:inline">防伪水印</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsMergeSplitModalOpen(true)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors flex items-center gap-1"
-              title="合并与拆分 PDF"
-            >
-              <Layers className="w-3.5 h-3.5 text-violet-400" />
-              <span className="hidden lg:inline">合并/拆分</span>
-            </button>
-          </div>
-        )}
-
-        {/* Right: Actions */}
-        <div className="flex items-center space-x-2 shrink-0">
-          {pdfBuffer ? (
-            <>
-              {/* Clear Edits */}
-              <button
-                type="button"
-                onClick={handleClearCurrentPageEdits}
-                title="清空当前页全部标注"
-                className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-800/80 transition-colors"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-
-              {/* Big Export Button */}
-              <button
-                type="button"
-                onClick={handleExportPdf}
-                disabled={isExporting}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold transition-all shadow-md flex items-center gap-1.5"
-              >
-                {isExporting ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>合成中...</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    <span>导出并下载 PDF</span>
-                  </>
-                )}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={handleLoadSamplePdf}
-              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>打开示例发票快速体验</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Main Workspace Body */}
-      {pdfBuffer ? (
-        <div className="flex-1 flex overflow-hidden">
-          {/* Left Sidebar: Page Thumbnails & Management */}
-          <div className="w-20 sm:w-48 bg-slate-950 border-r border-slate-800 flex flex-col shrink-0">
-            <div className="p-3 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-300 hidden sm:inline">页面管理</span>
-              <span className="text-[10px] text-slate-500 font-mono">
-                {currentPage}/{totalPages}
-              </span>
-            </div>
-
-            {/* Thumbnails List */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-2">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pNum) => (
-                <div
-                  key={pNum}
-                  onClick={() => setCurrentPage(pNum)}
-                  className={`p-2 rounded-xl border text-center cursor-pointer transition-all flex flex-col items-center justify-center ${
-                    currentPage === pNum
-                      ? "border-indigo-500 bg-indigo-950/40 text-white shadow-xs"
-                      : "border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-                  }`}
-                >
-                  <div className="w-12 h-16 sm:w-20 sm:h-28 bg-white/10 rounded border border-white/10 flex items-center justify-center mb-1 text-[11px] font-mono">
-                    P.{pNum}
-                  </div>
-                  <span className="text-[10px] font-bold">第 {pNum} 页</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Page Actions at Sidebar Bottom */}
-            <div className="p-2 border-t border-slate-800 space-y-1">
-              <button
-                type="button"
-                onClick={handleRotateCurrentPage}
-                className="w-full py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 flex items-center justify-center gap-1 transition-colors"
-                title="旋转当前页 90°"
-              >
-                <RotateCw className="w-3 h-3 text-indigo-400" />
-                <span className="hidden sm:inline">旋转本页</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteCurrentPage}
-                className="w-full py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-rose-950/40 border border-slate-800 text-[11px] text-slate-300 hover:text-rose-400 flex items-center justify-center gap-1 transition-colors"
-                title="删除当前页"
-              >
-                <Trash2 className="w-3 h-3 text-rose-500" />
-                <span className="hidden sm:inline">删除本页</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleAddBlankPage}
-                className="w-full py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 flex items-center justify-center gap-1 transition-colors"
-                title="追加一张空白页"
-              >
-                <Plus className="w-3 h-3 text-emerald-400" />
-                <span className="hidden sm:inline">加空白页</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Center: Canvas Viewport */}
-          <div
-            ref={containerRef}
-            className="flex-1 overflow-auto bg-slate-900 p-4 sm:p-8 flex items-start justify-center relative"
-          >
-            {isLoadingPdf && (
-              <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-xs flex flex-col items-center justify-center z-40 text-slate-300">
-                <Loader2 className="w-8 h-8 animate-spin text-indigo-500 mb-2" />
-                <span className="text-xs font-semibold">正在渲染 PDF 矢量图元...</span>
-              </div>
-            )}
-
-            {/* Document Page Box */}
-            <div
-              className="relative shadow-2xl rounded-lg bg-white overflow-hidden"
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: "top center",
-                transition: "transform 0.15s ease",
-              }}
-              onClick={handlePageClick}
-              onMouseDown={handleRedactionMouseDown}
-              onMouseMove={handleRedactionMouseMove}
-              onMouseUp={handleRedactionMouseUp}
-            >
-              {/* Underlying Base PDF Canvas */}
-              <canvas ref={pdfCanvasRef} className="block pointer-events-none" />
-
-              {/* Freehand Pen & Highlighter Overlay Canvas */}
-              <canvas
-                ref={drawingCanvasRef}
-                onMouseDown={handleDrawMouseDown}
-                onMouseMove={handleDrawMouseMove}
-                onMouseUp={handleDrawMouseUp}
-                className={`absolute inset-0 z-20 ${
-                  activeTool === "pen" || activeTool === "highlight"
-                    ? "cursor-crosshair pointer-events-auto"
-                    : "pointer-events-none"
-                }`}
-              />
-
-              {/* Active Redaction Drag Preview */}
-              {activeTool === "redact" && dragStart && dragCurrent && (
-                <div
-                  className="absolute bg-black/80 border border-rose-500 pointer-events-none z-30"
-                  style={{
-                    left: `${Math.min(dragStart.x, dragCurrent.x)}%`,
-                    top: `${Math.min(dragStart.y, dragCurrent.y)}%`,
-                    width: `${Math.abs(dragCurrent.x - dragStart.x)}%`,
-                    height: `${Math.abs(dragCurrent.y - dragStart.y)}%`,
-                  }}
-                />
-              )}
-
-              {/* Interactive Redactions */}
-              {currentEdits.redactions.map((red) => (
-                <div
-                  key={red.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedElement({ type: "redaction", id: red.id });
-                  }}
-                  className={`absolute bg-black cursor-pointer group z-25 ${
-                    selectedElement?.id === red.id ? "ring-2 ring-rose-500" : ""
-                  }`}
-                  style={{
-                    left: `${red.x}%`,
-                    top: `${red.y}%`,
-                    width: `${red.width}%`,
-                    height: `${red.height}%`,
-                  }}
-                >
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPageEdits((prev) => ({
-                        ...prev,
-                        [currentPage]: {
-                          ...prev[currentPage],
-                          redactions: prev[currentPage].redactions.filter((r) => r.id !== red.id),
-                        },
-                      }));
-                      setSelectedElement(null);
-                    }}
-                    className="absolute -top-3 -right-3 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-
-              {/* Interactive Images (Signatures & Stamps) */}
-              {currentEdits.images.map((img) => (
-                <div
-                  key={img.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedElement({ type: "image", id: img.id });
-                  }}
-                  className={`absolute cursor-move group z-25 p-1 ${
-                    selectedElement?.id === img.id
-                      ? "ring-2 ring-indigo-500 bg-indigo-500/10 rounded-lg"
-                      : "hover:ring-1 hover:ring-slate-400"
-                  }`}
-                  style={{
-                    left: `${img.x}%`,
-                    top: `${img.y}%`,
-                    width: `${img.width}%`,
-                  }}
-                >
-                  <img
-                    src={img.dataUrl}
-                    alt="annotation"
-                    className="w-full h-auto pointer-events-none select-none drop-shadow-sm"
-                  />
-
-                  {/* Controls on hover/select */}
-                  <div className="absolute -top-3.5 right-0 flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900/90 rounded-md px-1.5 py-0.5 shadow-md">
-                    {/* Size controls */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPageEdits((prev) => ({
-                          ...prev,
-                          [currentPage]: {
-                            ...prev[currentPage],
-                            images: prev[currentPage].images.map((im) =>
-                              im.id === img.id
-                                ? { ...im, width: Math.max(10, im.width - 4) }
-                                : im
-                            ),
-                          },
-                        }));
-                      }}
-                      className="text-white hover:text-indigo-300 text-[10px] font-bold px-1"
-                      title="缩小"
-                    >
-                      -
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPageEdits((prev) => ({
-                          ...prev,
-                          [currentPage]: {
-                            ...prev[currentPage],
-                            images: prev[currentPage].images.map((im) =>
-                              im.id === img.id
-                                ? { ...im, width: Math.min(80, im.width + 4) }
-                                : im
-                            ),
-                          },
-                        }));
-                      }}
-                      className="text-white hover:text-indigo-300 text-[10px] font-bold px-1"
-                      title="放大"
-                    >
-                      +
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPageEdits((prev) => ({
-                          ...prev,
-                          [currentPage]: {
-                            ...prev[currentPage],
-                            images: prev[currentPage].images.filter((im) => im.id !== img.id),
-                          },
-                        }));
-                        setSelectedElement(null);
-                      }}
-                      className="text-rose-400 hover:text-rose-300 ml-1"
-                      title="删除"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {/* Interactive Texts */}
-              {currentEdits.texts.map((txt) => (
-                <div
-                  key={txt.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedElement({ type: "text", id: txt.id });
-                  }}
-                  className={`absolute z-25 group p-1 ${
-                    selectedElement?.id === txt.id
-                      ? "ring-2 ring-indigo-500 bg-indigo-50/80 rounded"
-                      : "hover:ring-1 hover:ring-slate-300"
-                  }`}
-                  style={{
-                    left: `${txt.x}%`,
-                    top: `${txt.y}%`,
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={txt.text}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setPageEdits((prev) => ({
-                        ...prev,
-                        [currentPage]: {
-                          ...prev[currentPage],
-                          texts: prev[currentPage].texts.map((t) =>
-                            t.id === txt.id ? { ...t, text: val } : t
-                          ),
-                        },
-                      }));
-                    }}
-                    style={{
-                      fontSize: `${txt.fontSize}px`,
-                      color: txt.color,
-                      fontWeight: txt.isBold ? "bold" : "normal",
-                    }}
-                    className="bg-transparent border-none outline-none font-sans min-w-[60px]"
-                  />
-
-                  {/* Delete button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPageEdits((prev) => ({
-                        ...prev,
-                        [currentPage]: {
-                          ...prev[currentPage],
-                          texts: prev[currentPage].texts.filter((t) => t.id !== txt.id),
-                        },
-                      }));
-                      setSelectedElement(null);
-                    }}
-                    className="absolute -top-3 -right-3 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {/* Floating Zoom and Navigation Controls */}
-            <div className="fixed bottom-6 z-30 bg-slate-950/90 backdrop-blur border border-slate-800 px-3 py-1.5 rounded-2xl shadow-xl flex items-center space-x-2 text-xs">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="p-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-30"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="font-mono text-slate-300 px-1">
-                {currentPage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="p-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-30"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-
-              <div className="w-px h-4 bg-slate-800 mx-1" />
-
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
-                title="缩小"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <span className="font-mono text-slate-300 text-[11px] w-10 text-center">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(2.0, z + 0.15))}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
-                title="放大"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* Empty / Landing Hero State */
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 flex flex-col items-center justify-center">
-          <div className="max-w-2xl w-full text-center space-y-6">
-            {/* Header Badge */}
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-              <span>替代 Microsoft 365 & Adobe Acrobat 昂贵付费订阅</span>
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
-                专业级 PDF 智能编辑器 (全功能免费)
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto">
-                手写签名、盖公司公章、修改文字、敏感数据涂黑、防伪水印、PDF 合并与拆分，纯本地浏览器离线运算，商业隐私 100% 绝不泄露！
-              </p>
-            </div>
-
-            {/* Drop Zone Box */}
-            <label className="border-2 border-dashed border-indigo-500/40 hover:border-indigo-400 bg-slate-950/60 hover:bg-slate-950 rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center cursor-pointer transition-all shadow-xl group">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-600/20 text-indigo-400 group-hover:scale-110 group-hover:bg-indigo-600 group-hover:text-white transition-all flex items-center justify-center mb-4 shadow-inner">
-                <Upload className="w-8 h-8" />
-              </div>
-              <span className="text-base font-bold text-slate-200">
-                拖拽任意 PDF 文件到这里，或点击浏览上传
-              </span>
-              <span className="text-xs text-slate-500 mt-1">
-                支持商业发票、购销合同、银行对账单、公司报表
-              </span>
-              <input
-                type="file"
-                accept="application/pdf"
-                onChange={handlePdfUpload}
-                className="hidden"
-              />
-            </label>
-
-            {/* Quick Experience / Secondary Tools */}
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={handleLoadSamplePdf}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all flex items-center gap-2 shadow-sm"
-              >
-                <FileCheck className="w-4 h-4" />
-                <span>立即打开示例商业发票 (免找文件直接体验)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsMergeSplitModalOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold transition-all flex items-center gap-2"
-              >
-                <Layers className="w-4 h-4 text-violet-400" />
-                <span>合并多份 PDF</span>
-              </button>
-            </div>
-
-            {/* 3 Privacy & Power Badges */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-6 border-t border-slate-800/80 text-left text-xs">
-              <div className="p-3 rounded-xl bg-slate-950/40 border border-slate-800/60">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 mb-1" />
-                <span className="font-bold text-slate-200 block">100% 本地运算</span>
-                <span className="text-slate-400 text-[11px]">文件不经过第三方服务器，银行级隐私</span>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950/40 border border-slate-800/60">
-                <Award className="w-4 h-4 text-rose-400 mb-1" />
-                <span className="font-bold text-slate-200 block">官方级印章与签名</span>
-                <span className="text-slate-400 text-[11px]">内置马来西亚双环公章生成器与手写板</span>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950/40 border border-slate-800/60">
-                <Sparkles className="w-4 h-4 text-amber-400 mb-1" />
-                <span className="font-bold text-slate-200 block">永久免费替代 MS/Adobe</span>
-                <span className="text-slate-400 text-[11px]">无页面数量限制，无月费扣费套路</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modals */}
-      <SignaturePadModal
-        isOpen={isSignatureModalOpen}
-        onClose={() => setIsSignatureModalOpen(false)}
-        onSaveSignature={(dataUrl) => handleAddImageAnnotation(dataUrl, 28)}
-      />
-
-      <StampGeneratorModal
-        isOpen={isStampModalOpen}
-        onClose={() => setIsStampModalOpen(false)}
-        onSaveStamp={(dataUrl) => handleAddImageAnnotation(dataUrl, 26)}
-      />
-
-      <WatermarkModal
-        isOpen={isWatermarkModalOpen}
-        onClose={() => setIsWatermarkModalOpen(false)}
-        onApplyWatermark={handleApplyWatermark}
-      />
-
-      <MergeSplitModal
-        isOpen={isMergeSplitModalOpen}
-        onClose={() => setIsMergeSplitModalOpen(false)}
-        currentPdfBuffer={pdfBuffer}
-        currentPdfName={fileName}
-        totalCurrentPages={totalPages}
-      />
-    </div>
-  );
-};
+              onClick={() => {
+                setActiveTool(activeTool === "edit-original" ? "select" : "edit-original");
+                if (activeTool !== "edit-original") {
+                  showToast("✏️ 原文编辑模式已开启：点击或双击 PDF 上的任意文
