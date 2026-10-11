@@ -1,264 +1,113 @@
-import React, { useState, useEffect, useRef } from "react";
-import {
-  Download,
-  Copy,
-  Check,
-  Layout,
-  Palette,
-  Sparkles,
-  Cloud,
-  CheckCircle2,
-  RefreshCw,
-} from "lucide-react";
-import { PictureCardData, PictureCardStyle, ConvertedDocument } from "../../types";
-import { renderPictureToCanvas, downloadCanvasAsImage } from "../../utils/canvasExport";
+// ★ 完整修好版 - 已加入打包修复，解决 INSERT_INPUT_HERE
+import React, { useState, useRef } from "react";
+import { Upload, Image as ImageIcon, Sparkles, Zap, X, FileText, ArrowRight, ChevronLeft, ChevronRight, Layers } from "lucide-react";
+import { SAMPLE_PRESETS, SamplePreset } from "../data/samplePresets";
+import { convertPdfAllPages } from "../services/pdfRenderer";
+import { Loader2, AlertCircle } from "lucide-react";
 
-interface PictureConverterProps {
-  document: ConvertedDocument;
-  onUpdatePictureData: (data: PictureCardData) => void;
-  onSaveToCloud: (format: "picture", customName?: string) => void;
-  isSavingCloud: boolean;
-}
+export const OcrUploadSection: React.FC<any> = ({ onProcessImage, onProcessText, isLoading, loadingStep, onOpenPdfEditor }) => {
+  const [dragActive, setDragActive] = useState(false);
+  const [isConvertingPdf, setIsConvertingPdf] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<any>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedImage, setSelectedImage] = useState<any>(null);
+  const [pageSelectionMode, setPageSelectionMode] = useState<"all" | "range">("all");
+  const [pageRangeInput, setPageRangeInput] = useState("1-10");
+  const [textInput, setTextInput] = useState("");
+  const [inputMode, setInputMode] = useState<"image" | "text">("image");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-export const PictureConverter: React.FC<PictureConverterProps> = ({
-  document: doc,
-  onUpdatePictureData,
-  onSaveToCloud,
-  isSavingCloud,
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [copied, setCopied] = useState(false);
-
-  // Styling state
-    const cleanBase64 = (b64: string) => {
+  // ★★★ 打包修复1：加在这里 ★★★
+  const cleanBase64 = (b64: string) => {
     if (!b64) return b64;
     let c = b64;
     if (c.includes(",")) c = c.split(",")[1];
     return c.replace(/\s/g, "");
   };
-  const [style, setStyle] = useState<PictureCardStyle>({
-    template: "editorial",
-    aspectRatio: "1:1",
-    fontSize: "base",
-    align: "left",
-    showWatermark: true,
-    watermarkText: "Converted with DocuMorph OCR",
-    customColor: "#2563eb",
-  });
 
-  const cardData = doc.pictureCard || {
-    headline: doc.name || "Converted Document",
-    subtitle: doc.category || "Extracted OCR Summary",
-    bodySnippet: doc.summary || doc.extractedRawText.slice(0, 200),
-    badge: doc.category,
-    quoteAuthor: "OCR Engine",
-  };
-
-  // Re-render canvas whenever cardData or style changes
-  useEffect(() => {
-    if (canvasRef.current) {
-      renderPictureToCanvas(canvasRef.current, cardData, style);
-    }
-  }, [cardData, style]);
-
-  const handleDownload = () => {
-    if (canvasRef.current) {
-      const filename = `${doc.name.replace(/\s+/g, "_")}_picture_card.png`;
-      downloadCanvasAsImage(canvasRef.current, filename);
-    }
-  };
-
-  const handleCopyImage = async () => {
-    if (!canvasRef.current) return;
-    try {
-      canvasRef.current.toBlob(async (blob) => {
-        if (blob && navigator.clipboard && (window as any).ClipboardItem) {
-          await navigator.clipboard.write([
-            new (window as any).ClipboardItem({ "image/png": blob }),
-          ]);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        } else {
-          handleDownload();
+  const parsePageRange = (input: string, maxPages: number): number[] => {
+    if (!input ||!input.trim()) return Array.from({ length: maxPages }, (_, i) => i + 1);
+    const clean = input.replace(/\s+/g, "");
+    const pagesSet = new Set<number>();
+    const parts = clean.split(/[,，]/);
+    for (const part of parts) {
+      if (part.includes("-")) {
+        const [s, e] = part.split("-");
+        const start = parseInt(s, 10); const end = parseInt(e, 10);
+        if (!isNaN(start) &&!isNaN(end)) {
+          for (let p = Math.max(1, Math.min(start, end)); p <= Math.min(maxPages, Math.max(start, end)); p++) pagesSet.add(p);
         }
-      });
-    } catch (err) {
-      handleDownload();
+      } else {
+        const p = parseInt(part, 10);
+        if (!isNaN(p) && p >= 1 && p <= maxPages) pagesSet.add(p);
+      }
     }
+    const result = Array.from(pagesSet).sort((a, b) => a - b);
+    return result.length > 0? result : [1];
   };
 
-  const templates: { id: PictureCardStyle["template"]; label: string; desc: string }[] = [
-    { id: "editorial", label: "Editorial Serif", desc: "Classic high-contrast frame & serif typography" },
-    { id: "slate", label: "Modern Slate", desc: "Dark tech aesthetic with glowing grid & accents" },
-    { id: "warm", label: "Warm Parchment", desc: "Soft organic tone with elegant dual borders" },
-    { id: "receipt", label: "Receipt Ticket", desc: "Monospaced receipt format with ticket dashes" },
-    { id: "notion", label: "Notion Clean", desc: "Minimalist modern document card layout" },
-    { id: "vibrant", label: "Vibrant Social", desc: "Bold gradient framing with high-impact color" },
-  ];
+  const handleFile = async (file: File) => {
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isImage &&!isPdf) { setFileError("请选择图片或PDF！"); return; }
+    if (isPdf) {
+      setIsConvertingPdf(true);
+      try {
+        const buffer = await file.arrayBuffer();
+        const { pages, pageCount, firstPageBase64, mimeType } = await convertPdfAllPages(buffer, { onProgress: (c, t) => setPdfProgress({ current: c, total: t }) });
+        setSelectedImage({ base64: firstPageBase64, mimeType, name: file.name, pages, pageCount, activePreviewPage: 1 });
+        setInputMode("image");
+      } catch { setFileError("无法解析PDF"); } finally { setIsConvertingPdf(false); setPdfProgress(null); }
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      setSelectedImage({ base64: e.target?.result as string, mimeType: file.type, name: file.name, pageCount: 1, activePreviewPage: 1 });
+      setInputMode("image");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSelectPreset = (preset: SamplePreset) => {
+    setTextInput(preset.textInput); setSelectedImage(null); setInputMode("text");
+    onProcessText(preset.textInput, preset.name);
+  };
+
+  // ★★★ 打包修复2：核心修复，解决 INSERT_INPUT_HERE ★★★
+  const handleTriggerConversion = () => {
+    if (inputMode === "image" && selectedImage) {
+      let pagesToProcess = selectedImage.pages;
+      if (selectedImage.pages && selectedImage.pages.length > 1 && pageSelectionMode === "range") {
+        const allowed = parsePageRange(pageRangeInput, selectedImage.pageCount || selectedImage.pages.length);
+        pagesToProcess = selectedImage.pages.filter((p: any) => allowed.includes(p.pageNumber));
+      }
+      const cleanedMain = cleanBase64(selectedImage.base64);
+      const cleanedPages = pagesToProcess?.map((p: any) => ({...p, base64: cleanBase64(p.base64) }));
+      onProcessImage(cleanedMain, selectedImage.mimeType, selectedImage.name, cleanedPages);
+    } else if (inputMode === "text" && textInput.trim()) {
+      onProcessText(textInput.trim());
+    }
+  };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Controls & Customization Panel (5 cols) */}
-      <div className="lg:col-span-5 space-y-5">
-        {/* Template Selector */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block mb-3 flex items-center space-x-1.5">
-            <Palette className="w-4 h-4 text-indigo-600" />
-            <span>Picture Style Template</span>
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            {templates.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setStyle({ ...style, template: t.id })}
-                className={`p-2.5 rounded-xl text-left border transition-all ${
-                  style.template === t.id
-                    ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-500/20"
-                    : "border-slate-200 hover:border-slate-300 bg-slate-50/50"
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-800">{t.label}</div>
-                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">{t.desc}</div>
-              </button>
-            ))}
-          </div>
+    <div className="bg-white rounded-2xl border p-6">
+      <input ref={fileInputRef} type="file" accept="image/*,application/pdf" onChange={e => e.target.files && handleFile(e.target.files[0])} className="hidden" />
+      {!selectedImage? (
+        <div onClick={() => fileInputRef.current?.click()} className="border-2 border-dashed rounded-xl p-8 text-center cursor-pointer">
+          <Upload className="w-6 h-6 mx-auto mb-2" />
+          <p>点击上传 Receipt / PDF</p>
         </div>
-
-        {/* Aspect Ratio & Settings */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block mb-3 flex items-center space-x-1.5">
-            <Layout className="w-4 h-4 text-indigo-600" />
-            <span>Aspect Ratio & Canvas Settings</span>
-          </label>
-          <div className="grid grid-cols-4 gap-2 mb-4">
-            {[
-              { id: "1:1", label: "1:1 Square" },
-              { id: "4:5", label: "4:5 Portrait" },
-              { id: "16:9", label: "16:9 Deck" },
-              { id: "9:16", label: "9:16 Story" },
-            ].map((ratio) => (
-              <button
-                key={ratio.id}
-                onClick={() => setStyle({ ...style, aspectRatio: ratio.id as any })}
-                className={`py-2 px-1 text-center rounded-lg border text-xs font-medium transition-all ${
-                  style.aspectRatio === ratio.id
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                {ratio.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
-            <span className="text-slate-600">Show Timestamp Watermark</span>
-            <input
-              type="checkbox"
-              checked={style.showWatermark}
-              onChange={(e) => setStyle({ ...style, showWatermark: e.target.checked })}
-              className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
-            />
-          </div>
-        </div>
-
-        {/* Card Content Editable Fields */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
-          <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block flex items-center space-x-1.5">
-            <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span>Card Text Fields (Live Update)</span>
-          </label>
-
+      ) : (
+        <div className="flex gap-6 items-center">
+          <img src={selectedImage.base64} className="w-48 h-48 object-contain border rounded-lg" />
           <div>
-            <label className="text-[11px] font-medium text-slate-600 block mb-1">Badge Tag</label>
-            <input
-              type="text"
-              value={cardData.badge}
-              onChange={(e) => onUpdatePictureData({ ...cardData, badge: e.target.value })}
-              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-medium text-slate-600 block mb-1">Headline</label>
-            <input
-              type="text"
-              value={cardData.headline}
-              onChange={(e) => onUpdatePictureData({ ...cardData, headline: e.target.value })}
-              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-medium text-slate-600 block mb-1">Subtitle</label>
-            <input
-              type="text"
-              value={cardData.subtitle}
-              onChange={(e) => onUpdatePictureData({ ...cardData, subtitle: e.target.value })}
-              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-medium text-slate-600 block mb-1">Main Body Extract</label>
-            <textarea
-              rows={3}
-              value={cardData.bodySnippet}
-              onChange={(e) => onUpdatePictureData({ ...cardData, bodySnippet: e.target.value })}
-              className="w-full p-2.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
+            <p className="text-sm font-semibold">{selectedImage.name}</p>
+            <button id="start-ocr-btn" onClick={handleTriggerConversion} disabled={isLoading} className="mt-4 px-5 py-2.5 bg-indigo-600 text-white rounded-xl">
+              {isLoading? loadingStep : "Run OCR & Convert"}
+            </button>
           </div>
         </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            onClick={handleDownload}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs flex items-center justify-center space-x-2 transition-all"
-            title="下载高清 PNG 格式卡片图片"
-          >
-            <Download className="w-4 h-4" />
-            <span>📥 下载高清图片 (.png)</span>
-          </button>
-
-          <button
-            onClick={handleCopyImage}
-            className="py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center space-x-2 transition-all"
-            title="复制图片到剪贴板"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-            <span>{copied ? "已复制!" : "复制图片"}</span>
-          </button>
-
-          <button
-            onClick={() => onSaveToCloud("picture")}
-            disabled={isSavingCloud}
-            className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center justify-center space-x-2 transition-all disabled:opacity-50"
-          >
-            <Cloud className="w-4 h-4" />
-            <span>{isSavingCloud ? "同步中..." : "保存图片到云盘"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Picture Canvas Live Preview (7 cols) */}
-      <div className="lg:col-span-7 flex flex-col items-center justify-center bg-slate-100/80 p-6 rounded-2xl border border-slate-200/80">
-        <div className="w-full flex items-center justify-between mb-3 text-xs text-slate-500">
-          <span className="font-medium text-slate-700">Live Render Canvas (Ultra HD 2X)</span>
-          <span>{style.aspectRatio} Aspect Ratio</span>
-        </div>
-
-        <div className="w-full max-w-md shadow-2xl rounded-xl overflow-hidden border border-slate-300 bg-white">
-          <canvas
-            ref={canvasRef}
-            className="w-full h-auto block object-contain"
-          />
-        </div>
-
-        <p className="text-[11px] text-slate-400 mt-4 text-center">
-          Rendered via HTML5 Canvas 2D engine with clean subpixel rendering. Ready for sharing, printing, or social posting.
-        </p>
-      </div>
+      )}
     </div>
   );
 };
