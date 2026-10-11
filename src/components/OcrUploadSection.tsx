@@ -30,6 +30,12 @@ export const PictureConverter: React.FC<PictureConverterProps> = ({
   const [copied, setCopied] = useState(false);
 
   // Styling state
+    const cleanBase64 = (b64: string) => {
+    if (!b64) return b64;
+    let c = b64;
+    if (c.includes(",")) c = c.split(",")[1];
+    return c.replace(/\s/g, "");
+  };
   const [style, setStyle] = useState<PictureCardStyle>({
     template: "editorial",
     aspectRatio: "1:1",
