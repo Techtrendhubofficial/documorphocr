@@ -1,6 +1,0 @@
-{
-  "name": "OCR Document & Format Converter",
-  "description": "OCR text extraction and converter to Picture, Worksheet, and Word formats with cloud storage and automated sorting.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
