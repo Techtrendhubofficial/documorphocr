@@ -1,4 +1,4 @@
-﻿name: desktop-build
+name: desktop-build
 
 on:
   push:
