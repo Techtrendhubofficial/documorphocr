@@ -1,4 +1,4 @@
-name: desktop-build
+﻿name: desktop-build
 
 on:
   push:
@@ -29,23 +29,23 @@ jobs:
         run: npx vite build
 
       - name: Build server bundle
-        run: npx esbuild server.ts --bundle --platform=node --format=esm --target=node22 --outfile=server.mjs --log-level=warning
+        run: npx esbuild server.ts --bundle --platform=node --format=cjs --target=node22 --outfile=server.cjs --log-level=warning
 
       - name: Assemble desktop package
         run: |
           set -e
           mkdir -p pkg
           cp -r dist pkg/dist
-          cp server.mjs pkg/server.mjs
+          cp server.cjs pkg/server.cjs
           cp .env.example pkg/.env.example
-          printf '@echo off\r\ncd /d "%%~dp0"\r\nif not exist .env (\r\n  copy .env.example .env >nul\r\n)\r\nstart "" http://localhost:3000\r\nnode server.mjs\r\npause\r\n' > pkg/start.bat
-          cat > pkg/README-桌面版.txt <<'EOF'
-          DocuMorph OCR 桌面版
+          printf '@echo off\r\ncd /d "%%~dp0"\r\nif not exist .env (\r\n  copy .env.example .env >nul\r\n)\r\nstart "" http://localhost:3000\r\nnode server.cjs\r\npause\r\n' > pkg/start.bat
+          cat > pkg/README-æ¡Œé¢ç‰ˆ.txt <<'EOF'
+          DocuMorph OCR æ¡Œé¢ç‰ˆ
           =====================
-          1. 首次使用：用记事本打开 .env，把 GEMINI_API_KEY 填上你的 Google Gemini 密钥
-          2. 双击 start.bat，浏览器会自动打开 http://localhost:3000
-          3. 拖入发票/单据图片或 PDF，导出 Excel / Word / CSV
-          关闭命令行窗口即停止服务。
+          1. é¦–æ¬¡ä½¿ç”¨ï¼šç”¨è®°äº‹æœ¬æ‰“å¼€ .envï¼ŒæŠŠ GEMINI_API_KEY å¡«ä¸Šä½ çš„ Google Gemini å¯†é’¥
+          2. åŒå‡» start.batï¼Œæµè§ˆå™¨ä¼šè‡ªåŠ¨æ‰“å¼€ http://localhost:3000
+          3. æ‹–å…¥å‘ç¥¨/å•æ®å›¾ç‰‡æˆ– PDFï¼Œå¯¼å‡º Excel / Word / CSV
+          å…³é—­å‘½ä»¤è¡Œçª—å£å³åœæ­¢æœåŠ¡ã€‚
           EOF
           cd pkg
           zip -r ../documorph-desktop.zip . >/dev/null
