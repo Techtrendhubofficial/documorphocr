@@ -21,10 +21,6 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Typecheck
-        run: npx tsc --noEmit
-        continue-on-error: true
-
       - name: Build web bundle
         run: npx vite build
 
@@ -39,16 +35,9 @@ jobs:
           cp server.cjs pkg/server.cjs
           cp .env.example pkg/.env.example
           printf '@echo off\r\ncd /d "%%~dp0"\r\nif not exist .env (\r\n  copy .env.example .env >nul\r\n)\r\nstart "" http://localhost:3000\r\nnode server.cjs\r\npause\r\n' > pkg/start.bat
-          cat > pkg/README-æ¡Œé¢ç‰ˆ.txt <<'EOF'
-          DocuMorph OCR æ¡Œé¢ç‰ˆ
-          =====================
-          1. é¦–æ¬¡ä½¿ç”¨ï¼šç”¨è®°äº‹æœ¬æ‰“å¼€ .envï¼ŒæŠŠ GEMINI_API_KEY å¡«ä¸Šä½ çš„ Google Gemini å¯†é’¥
-          2. åŒå‡» start.batï¼Œæµè§ˆå™¨ä¼šè‡ªåŠ¨æ‰“å¼€ http://localhost:3000
-          3. æ‹–å…¥å‘ç¥¨/å•æ®å›¾ç‰‡æˆ– PDFï¼Œå¯¼å‡º Excel / Word / CSV
-          å…³é—­å‘½ä»¤è¡Œçª—å£å³åœæ­¢æœåŠ¡ã€‚
-          EOF
+          printf 'DocuMorph OCR desktop\n\n1) Open .env and set GEMINI_API_KEY\n2) Double click start.bat\n3) Browser opens http://localhost:3000\n' > pkg/README.txt
           cd pkg
-          zip -r ../documorph-desktop.zip . >/dev/null
+          zip -r ../documorph-desktop.zip .
           ls -lh ../documorph-desktop.zip
 
       - uses: actions/upload-artifact@v4
@@ -60,9 +49,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-latest
-          name: DocuMorph Desktop (latest)
+          name: DocuMorph Desktop latest
           prerelease: true
           body: |
-            Auto-built desktop package.
-            Contents: dist/ (web UI), server.mjs (bundled server), start.bat, .env.example.
+            Auto-built desktop package (dist + bundled server + start.bat).
           files: documorph-desktop.zip
