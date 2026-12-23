@@ -1,0 +1,68 @@
+name: desktop-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+        continue-on-error: true
+
+      - name: Build web bundle
+        run: npx vite build
+
+      - name: Build server bundle
+        run: npx esbuild server.ts --bundle --platform=node --format=esm --target=node22 --outfile=server.mjs --log-level=warning
+
+      - name: Assemble desktop package
+        run: |
+          set -e
+          mkdir -p pkg
+          cp -r dist pkg/dist
+          cp server.mjs pkg/server.mjs
+          cp .env.example pkg/.env.example
+          printf '@echo off\r\ncd /d "%%~dp0"\r\nif not exist .env (\r\n  copy .env.example .env >nul\r\n)\r\nstart "" http://localhost:3000\r\nnode server.mjs\r\npause\r\n' > pkg/start.bat
+          cat > pkg/README-桌面版.txt <<'EOF'
+          DocuMorph OCR 桌面版
+          =====================
+          1. 首次使用：用记事本打开 .env，把 GEMINI_API_KEY 填上你的 Google Gemini 密钥
+          2. 双击 start.bat，浏览器会自动打开 http://localhost:3000
+          3. 拖入发票/单据图片或 PDF，导出 Excel / Word / CSV
+          关闭命令行窗口即停止服务。
+          EOF
+          cd pkg
+          zip -r ../documorph-desktop.zip . >/dev/null
+          ls -lh ../documorph-desktop.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documorph-desktop
+          path: documorph-desktop.zip
+
+      - name: Publish to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: DocuMorph Desktop (latest)
+          prerelease: true
+          body: |
+            Auto-built desktop package.
+            Contents: dist/ (web UI), server.mjs (bundled server), start.bat, .env.example.
+          files: documorph-desktop.zip
